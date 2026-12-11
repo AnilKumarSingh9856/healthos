@@ -62,6 +62,7 @@ services:
   db-provision:
     image: postgres:17.12-bookworm
     profiles: [tools]
+    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     networks: [database]
     environment:
       PGHOST: postgres
@@ -77,6 +78,7 @@ services:
   db-migrate:
     image: postgres:17.12-bookworm
     profiles: [tools]
+    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     networks: [database]
     environment:
       PGHOST: postgres
@@ -93,6 +95,7 @@ services:
   db-verify:
     image: postgres:17.12-bookworm
     profiles: [tools]
+    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     networks: [database]
     environment:
       PGHOST: postgres

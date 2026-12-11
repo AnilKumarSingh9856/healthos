@@ -17,6 +17,7 @@ cli() {
 # Serialize this test on the local host; external producers must not use this topic.
 command -v flock >/dev/null || fail "flock required"
 command -v timeout >/dev/null || fail "timeout required"
+[[ ! -L .secrets && ! -L .secrets/kafka-smoke.lock ]] || fail "Refusing symlinked local lock path"
 mkdir -p .secrets
 chmod 700 .secrets
 exec 9>.secrets/kafka-smoke.lock

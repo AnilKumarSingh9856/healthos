@@ -17,9 +17,9 @@ const Topic = "healthos.dev.delivery.v1"
 var uuidPattern = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
 
 type Event struct {
-	ID string `json:"event_id"`
-	Type string `json:"type"`
-	Version int `json:"schema_version"`
+	ID         string    `json:"event_id"`
+	Type       string    `json:"type"`
+	Version    int       `json:"schema_version"`
 	OccurredAt time.Time `json:"occurred_at"`
 }
 

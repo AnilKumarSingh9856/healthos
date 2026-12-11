@@ -27,3 +27,6 @@ done
 assert_denied control_app healthos_tenant 'SELECT 1;'
 assert_denied tenant_app healthos_control 'SELECT 1;'
 echo "Database connectivity, restricted roles and cross-plane access checks passed."
+
+db_psql tenant_app healthos_tenant tenant_app --file=/ops/verify-rls.sql
+echo "Synthetic RLS and transaction rollback checks completed."

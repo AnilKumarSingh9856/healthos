@@ -1,12 +1,6 @@
 # Build 00 checkpoint
-Independent remote scaffold; reconcile with unpublished local work. Confidential product documentation stays private.
+Independent remote scaffold; reconcile unpublished local code. Private product documentation stays outside public GitHub.
 
-## Source implemented (not runtime verified)
-- Native Go API and Docker, PostgreSQL and Kafka development infrastructure.
-- pgx bounded pools, transaction helper, dependency-aware database readiness.
-- Numbered SQL migration runner with checksum checks; synthetic outbox, inbox, effect and quarantine.
-- franz-go producer/consumer, lease-based publication with bounded retries, duplicate-safe processing and manual offsets, worker executable and Compose profile.
-- Synthetic verification scripts, readiness and event contract tests.
+Source implemented: native Go API + health/readiness, Docker, PostgreSQL, Kafka KRaft, bounded Go DB pools, transactions, checksum-based numbered SQL migrations, synthetic RLS fixture, outbox/inbox, lease-fenced publisher, manual-commit consumer, duplicate-effect and quarantine tables, background worker, synthetic verification scripts and CI configuration. Threat model and CORE-01 boundary proposal recorded.
 
-## Required before staging and Build 00 approval
-Resolve and commit authentic go.mod/go.sum; verify pinned image digests and security, formatting/vet/race/build, Compose/SQL/broker and delivery verification, schema validation, migration rollback and recovery, adversarial tenant RLS, crash/rebalance/outage/replay tests, CI, threat model and identity ADR. No product data. No CORE-01 code before owner approval. Go module download/Docker unavailable in chat sandbox; no runtime success claimed. Main remains release-only.
+Verification not performed in chat: Docker/SQL/Kafka integration, Go 1.27.5 dependency resolution, gofmt/vet/race/build and security checks for the new code. go.sum not generated; CI lock gate requires it. CI run status must be checked. JSON syntax checks are not schema validation. Remaining gates: dependency locks, image digests/scans/SBOM, full OpenAPI and schema validation, crash-before-ack/outage/rebalance tests, migration rollback and backup restore, production readiness/security review, authenticated smoke against chosen test IdP, object store/fake email and owner approval. Synthetic RLS is not evidence of product tenant isolation; no live data. CORE-01 has design only pending approvals. No staging promotion or live release before checks.

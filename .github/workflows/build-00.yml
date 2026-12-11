@@ -1,0 +1,60 @@
+name: Build 00 verification
+on:
+  push:
+    branches: [backend-dev, staging]
+  pull_request:
+    branches: [backend-dev, staging, main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Resolve authenticated dependencies
+        working-directory: backend/go
+        run: |
+          go mod tidy
+          go mod verify
+      - name: Shell syntax and Go checks
+        run: |
+          find scripts infrastructure -type f -name '*.sh' -exec bash -n {} \;
+          make check
+          cd backend/go
+          go build ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Validate event schemas and Compose configuration
+        run: |
+          python3 -m json.tool contracts/events/foundation-smoke.v1.schema.json >/dev/null
+          python3 -m json.tool contracts/events/foundation-delivery.v1.schema.json >/dev/null
+          make db-secrets
+          docker compose --profile events config -q
+      - name: Database and event integration
+        run: |
+          make db-verify
+          docker compose restart postgres
+          make db-check-existing
+          make kafka-verify
+          make delivery-verify
+          make dev
+          curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/healthz
+          curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/readyz
+      - name: Dependency lock gate
+        if: always()
+        working-directory: backend/go
+        run: |
+          test -f go.sum
+          git ls-files --error-unmatch go.sum >/dev/null
+          git diff --exit-code -- go.mod go.sum
+      - name: Stop synthetic services
+        if: always()
+        run: make stop

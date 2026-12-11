@@ -34,7 +34,7 @@ func Seed(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 
 type Claim struct {
 	ID, Token string
-	Body []byte
+	Body      []byte
 }
 
 func ClaimNext(ctx context.Context, pool *pgxpool.Pool) (Claim, error) {
@@ -59,7 +59,6 @@ func ClaimNext(ctx context.Context, pool *pgxpool.Pool) (Claim, error) {
 // Finish fences stale claims. A successful send followed by a failed database
 // acknowledgement intentionally produces at-least-once redelivery.
 func Finish(ctx context.Context, pool *pgxpool.Pool, c Claim, published bool) error {
-	var tag interface{ RowsAffected() int64 }
 	result, err := pool.Exec(ctx, `UPDATE healthos.dev_outbox SET
 		published_at=CASE WHEN $3 THEN now() ELSE published_at END,
 		attempts=attempts+CASE WHEN $3 THEN 0 ELSE 1 END,
@@ -70,8 +69,7 @@ func Finish(ctx context.Context, pool *pgxpool.Pool, c Claim, published bool) er
 	if err != nil {
 		return err
 	}
-	tag = result
-	if tag.RowsAffected() != 1 {
+	if result.RowsAffected() != 1 {
 		return errors.New("outbox claim lost")
 	}
 	return nil
@@ -101,9 +99,13 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, record *kgo.Record) error {
 			if !bytes.Equal(hash[:], previous) {
 				return quarantine("event_conflict")
 			}
-			return nil
+		} else {
+			if _, err = tx.Exec(ctx, "INSERT INTO healthos.dev_effect(event_id) VALUES ($1)", event.ID); err != nil {
+				return err
+			}
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO healthos.dev_effect(event_id) VALUES ($1)", event.ID)
+		// A distinct broker offset proves the duplicate reached the consumer.
+		_, err = tx.Exec(ctx, "INSERT INTO healthos.dev_delivery_observation(topic,partition,record_offset,event_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", record.Topic, record.Partition, record.Offset, event.ID)
 		return err
 	})
 }
