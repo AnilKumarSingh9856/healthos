@@ -1,4 +1,4 @@
-.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing
+.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop
 check:
 	cd backend/go && test -z "$$(gofmt -l cmd internal)"
 	cd backend/go && go vet ./...
@@ -21,8 +21,22 @@ db-check-existing: db-up
 dev: db-init
 	docker compose up -d --build api
 stop:
-	docker compose stop
+	docker compose --profile events stop
 status:
-	docker compose ps
+	docker compose --profile events ps
 logs:
 	docker compose logs -f api
+
+# Explicit opt-in: the broker consumes ~2 GiB of container memory budget.
+kafka-up:
+	docker compose --profile events up -d --wait --wait-timeout 240 kafka
+kafka-init: kafka-up
+	bash scripts/kafka-smoke.sh init
+kafka-verify: kafka-up
+	bash scripts/kafka-smoke.sh verify
+kafka-verify-restart: kafka-up
+	bash scripts/kafka-smoke.sh verify-restart
+kafka-status:
+	docker compose --profile events ps kafka
+kafka-stop:
+	docker compose --profile events stop kafka
