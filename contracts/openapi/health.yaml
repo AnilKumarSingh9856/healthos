@@ -1,0 +1,25 @@
+openapi: 3.0.3
+info:
+  title: HealthOS foundation health API
+  version: 0.0.1
+paths:
+  /healthz:
+    get:
+      summary: Process liveness only
+      responses:
+        "200":
+          description: Process responding
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+    head:
+      summary: Process liveness headers
+      responses:
+        "200":
+          description: Process responding
