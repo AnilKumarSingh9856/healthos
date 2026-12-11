@@ -1,5 +1,5 @@
 # HealthOS
 
-Engineering foundation under development. Synthetic development data only. No clinical or production deployment is authorized. Confidential requirements and secrets must not be committed.
+Engineering foundation — synthetic development data only. No clinical or production deployment authorized.
 
-Changes are reviewed through pull requests.
+Development flow: `backend-dev` → `staging` → `main`. See [CONTRIBUTING.md](CONTRIBUTING.md). Main is reserved for approved live releases. Confidential documents, secrets and patient data must remain outside this public repository.
