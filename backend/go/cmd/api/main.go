@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/database"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
 )
 
@@ -31,7 +32,23 @@ func main() {
 	if os.Getenv("HEALTHOS_CONTAINER") == "1" {
 		addr = ":8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: httpserver.New(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	var ready httpserver.Readiness
+	if os.Getenv("HEALTHOS_CONTAINER") == "1" {
+		control, err := database.OpenLocal(context.Background(), "control")
+		if err != nil {
+			logger.Error("control database configuration failed")
+			os.Exit(1)
+		}
+		defer control.Close()
+		tenant, err := database.OpenLocal(context.Background(), "tenant")
+		if err != nil {
+			logger.Error("tenant database configuration failed")
+			os.Exit(1)
+		}
+		defer tenant.Close()
+		ready = func(ctx context.Context) error { return database.Check(ctx, control, tenant) }
+	}
+	srv := &http.Server{Addr: addr, Handler: httpserver.New(ready), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)

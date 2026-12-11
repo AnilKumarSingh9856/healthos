@@ -1,15 +1,12 @@
 # Build 00 checkpoint
-Independent remote scaffold; reconcile with unpublished local workspace before adopting. Confidential product documents remain local/private.
+Independent remote scaffold; reconcile with unpublished local work. Confidential product documentation stays private.
 
-## Implemented source
-- Native Go HTTP liveness, tests, nonroot Docker API build, loopback host binding.
-- PostgreSQL 17.12 internal Compose service with named volume, health probe and local generated secret files.
-- Explicit provisioning, separate control and tenant databases, separate migrator/runtime roles.
-- Transactional 0001 bootstrap migrations and synthetic permission verification commands.
-- Kafka 4.4.0 KRaft development profile, internal network, named broker storage, synthetic topic contract, broker publish/order/recreate replay verification scripts. Temporary upstream JRE security mitigation configured.
-- No database connection from API yet; no readiness claim; no Go Kafka client, general migration engine, outbox/inbox, worker, authentication or CI.
+## Source implemented (not runtime verified)
+- Native Go API and Docker, PostgreSQL and Kafka development infrastructure.
+- pgx bounded pools, transaction helper, dependency-aware database readiness.
+- Numbered SQL migration runner with checksum checks; synthetic outbox, inbox, effect and quarantine.
+- franz-go producer/consumer, lease-based publication with bounded retries, duplicate-safe processing and manual offsets, worker executable and Compose profile.
+- Synthetic verification scripts, readiness and event contract tests.
 
-## Verification (required before staging)
-Run the checks in docs/runbooks/local-postgres.md and docs/runbooks/local-kafka.md. Kafka and PostgreSQL runtime verification remain pending at owner request. SQL, Docker build, runtime and security behavior are unverified in the chat sandbox (no Docker/PostgreSQL). Do not treat the presence of test scripts as a passing test. Rehearse migration rollback and persistence before formal Build 00 approval. Verify image digests and OpenAPI.
-
-Next: PostgreSQL Go client and actual readiness; Go Kafka client, general migration tooling, outbox/inbox, worker, outage/replay tests, CI, identity ADR, threat model and formal gate. No CORE-01 or frontend yet. Main remains release-only.
+## Required before staging and Build 00 approval
+Resolve and commit authentic go.mod/go.sum; verify pinned image digests and security, formatting/vet/race/build, Compose/SQL/broker and delivery verification, schema validation, migration rollback and recovery, adversarial tenant RLS, crash/rebalance/outage/replay tests, CI, threat model and identity ADR. No product data. No CORE-01 code before owner approval. Go module download/Docker unavailable in chat sandbox; no runtime success claimed. Main remains release-only.

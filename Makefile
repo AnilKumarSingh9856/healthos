@@ -1,4 +1,7 @@
-.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop
+# Local only: run nonroot application containers as the secret file owner.
+export HEALTHOS_UID := $(shell id -u)
+export HEALTHOS_GID := $(shell id -g)
+.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify
 check:
 	cd backend/go && test -z "$$(gofmt -l cmd internal)"
 	cd backend/go && go vet ./...
@@ -6,6 +9,7 @@ check:
 build:
 	docker compose build
 db-secrets:
+	test "$(HEALTHOS_UID)" != 0
 	bash scripts/dev-secrets.sh
 db-up: db-secrets
 	docker compose up -d --wait --wait-timeout 120 postgres
@@ -40,3 +44,6 @@ kafka-status:
 	docker compose --profile events ps kafka
 kafka-stop:
 	docker compose --profile events stop kafka
+
+delivery-verify: db-init kafka-up
+	bash scripts/delivery-verify.sh

@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,11 +17,11 @@ func TestRouter(t *testing.T) {
 		{http.MethodHead, "/healthz", 200},
 		{http.MethodPost, "/healthz", 405},
 		{http.MethodGet, "/private", 404},
-		{http.MethodGet, "/readyz", 404},
+		{http.MethodGet, "/readyz", 503},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			New().ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			New(nil).ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
 			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 				t.Fatalf("unexpected response: %d %v", w.Code, w.Header())
 			}
@@ -27,5 +29,24 @@ func TestRouter(t *testing.T) {
 				t.Fatalf("unexpected health response: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+func TestReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{nil, http.StatusOK},
+		{errors.New("private connection details"), http.StatusServiceUnavailable},
+	} {
+		w := httptest.NewRecorder()
+		New(func(context.Context) error { return tc.err }).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if w.Code != tc.want {
+			t.Fatalf("status=%d want=%d", w.Code, tc.want)
+		}
+		if tc.err != nil && w.Body.String() != "{\"status\":\"unavailable\"}\n" {
+			t.Fatal("unsafe error response")
+		}
 	}
 }

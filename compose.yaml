@@ -5,6 +5,10 @@ services:
       context: ./backend/go
     environment:
       HEALTHOS_CONTAINER: "1"
+    # Local secret files are owned by the developer; Make exports their UID/GID.
+    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
+    secrets: [control_app, tenant_app]
+    networks: [default, database]
     ports:
       - "127.0.0.1:18080:8080"
     read_only: true
@@ -19,6 +23,22 @@ services:
       timeout: 3s
       retries: 3
     stop_grace_period: 15s
+  worker:
+    profiles: [events]
+    build:
+      context: ./backend/go
+    entrypoint: ["/healthos-worker"]
+    environment:
+      HEALTHOS_CONTAINER: "1"
+    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
+    secrets: [control_app]
+    networks: [database, events]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    restart: "on-failure:5"
+    stop_grace_period: 35s
   postgres:
     image: postgres:17.12-bookworm
     environment:

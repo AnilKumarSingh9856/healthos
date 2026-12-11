@@ -23,3 +23,36 @@ paths:
       responses:
         "200":
           description: Process responding
+  /readyz:
+    get:
+      summary: Both configured PostgreSQL pools respond (not Kafka or product readiness)
+      responses:
+        "200":
+          description: Database connections responsive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ready]
+        "503":
+          description: Database unavailable or not configured
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unavailable]
+    head:
+      summary: Database readiness headers
+      responses:
+        "200":
+          description: Database connections responsive
+        "503":
+          description: Database unavailable
