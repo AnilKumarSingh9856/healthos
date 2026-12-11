@@ -19,3 +19,86 @@ services:
       timeout: 3s
       retries: 3
     stop_grace_period: 15s
+  postgres:
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets: [db_admin]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [database]
+    mem_limit: 1g
+    shm_size: 128m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    stop_grace_period: 30s
+  db-provision:
+    image: postgres:17.12-bookworm
+    profiles: [tools]
+    networks: [database]
+    environment:
+      PGHOST: postgres
+      PGCONNECT_TIMEOUT: "5"
+    entrypoint: ["bash", "/ops/provision.sh"]
+    volumes:
+      - ./infrastructure/postgres:/ops:ro
+    secrets: [db_admin, control_migrator, control_app, tenant_migrator, tenant_app]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+  db-migrate:
+    image: postgres:17.12-bookworm
+    profiles: [tools]
+    networks: [database]
+    environment:
+      PGHOST: postgres
+      PGCONNECT_TIMEOUT: "5"
+    entrypoint: ["bash", "/ops/migrate.sh"]
+    volumes:
+      - ./infrastructure/postgres:/ops:ro
+      - ./backend/go/migrations:/migrations:ro
+    secrets: [control_migrator, tenant_migrator]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+  db-verify:
+    image: postgres:17.12-bookworm
+    profiles: [tools]
+    networks: [database]
+    environment:
+      PGHOST: postgres
+      PGCONNECT_TIMEOUT: "5"
+      LC_ALL: C
+    entrypoint: ["bash", "/ops/verify.sh"]
+    volumes:
+      - ./infrastructure/postgres:/ops:ro
+    secrets: [control_app, tenant_app]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+networks:
+  database:
+    internal: true
+volumes:
+  postgres_data:
+secrets:
+  db_admin:
+    file: ./.secrets/db_admin
+  control_migrator:
+    file: ./.secrets/control_migrator
+  control_app:
+    file: ./.secrets/control_app
+  tenant_migrator:
+    file: ./.secrets/tenant_migrator
+  tenant_app:
+    file: ./.secrets/tenant_app

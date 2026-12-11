@@ -1,8 +1,14 @@
 # Build 00 checkpoint
-This is an independent remote scaffold; reconcile with the local workspace before using it as the project source of truth. Confidential product documents remain local/private.
+Independent remote scaffold; reconcile with unpublished local workspace before adopting. Confidential product documents remain local/private.
 
-Added native HTTP liveness, tests, Dockerfile and Compose API service. No database, Kafka broker, worker, identity provider, readiness, migration, or CI is implemented in this increment. The container port is 8080 and host mapping is loopback 18080; no external service dependency is claimed.
+## Implemented source
+- Native Go HTTP liveness, tests, nonroot Docker API build, loopback host binding.
+- PostgreSQL 17.12 internal Compose service with named volume, health probe and local generated secret files.
+- Explicit provisioning, separate control and tenant databases, separate migrator/runtime roles.
+- Transactional 0001 bootstrap migrations and synthetic permission verification commands.
+- No database connection from API yet; no readiness claim; no Kafka, general migration engine, worker, authentication or CI.
 
-Verification required before staging promotion: Go formatting/vet/race/build on supported toolchain; Docker Compose config/build/up and HTTP smoke test; inspect nonroot container and graceful stop; confirm no private documents or secrets; validate OpenAPI. The cloud development sandbox lacks Docker and has older Go, so container verification remains pending.
+## Verification (required before staging)
+Run the checks in docs/runbooks/local-postgres.md. SQL, Docker build, runtime and security behavior are unverified in the chat sandbox (no Docker/PostgreSQL). Do not treat the presence of test scripts as a passing test. Rehearse migration rollback and persistence before formal Build 00 approval. Verify image digests and OpenAPI.
 
-Next: pin and verify PostgreSQL and Kafka images, isolated networks/volumes, least privilege, migrations, outbox/inbox, synthetic outage/replay tests and CI. Complete identity ADR and formal Build 00 gate before CORE-01. Main remains release-only.
+Next: Kafka KRaft infrastructure, PostgreSQL client and actual readiness, migration tooling, outbox/inbox, worker, outage/replay tests, CI, identity ADR, threat model and formal gate. No CORE-01 or frontend yet. Main remains release-only.

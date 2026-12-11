@@ -1,12 +1,21 @@
-.PHONY: check dev stop status logs build
+.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify
 check:
 	cd backend/go && test -z "$$(gofmt -l cmd internal)"
 	cd backend/go && go vet ./...
 	cd backend/go && go test -race ./...
 build:
 	docker compose build
-dev:
-	docker compose up -d --build
+db-secrets:
+	bash scripts/dev-secrets.sh
+db-up: db-secrets
+	docker compose up -d --wait --wait-timeout 120 postgres
+db-init: db-up
+	docker compose run --rm --no-deps db-provision
+	docker compose run --rm --no-deps db-migrate
+db-verify: db-init
+	docker compose run --rm --no-deps db-verify
+dev: db-init
+	docker compose up -d --build api
 stop:
 	docker compose stop
 status:
