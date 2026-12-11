@@ -10,6 +10,6 @@ db_psql() {
   local role=$1 database=$2 secret=$3
   shift 3
   local password
-  password=$(read_secret "$secret")
+  password=$(read_secret "$secret") || return 1
   PGPASSWORD="$password" psql -X --no-password --set=ON_ERROR_STOP=1 --username="$role" --dbname="$database" "$@"
 }

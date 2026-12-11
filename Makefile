@@ -1,4 +1,4 @@
-.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify
+.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing
 check:
 	cd backend/go && test -z "$$(gofmt -l cmd internal)"
 	cd backend/go && go vet ./...
@@ -13,6 +13,10 @@ db-init: db-up
 	docker compose run --rm --no-deps db-provision
 	docker compose run --rm --no-deps db-migrate
 db-verify: db-init
+	docker compose run --rm --no-deps db-migrate --verify
+	docker compose run --rm --no-deps db-verify
+db-check-existing: db-up
+	docker compose run --rm --no-deps db-migrate --verify
 	docker compose run --rm --no-deps db-verify
 dev: db-init
 	docker compose up -d --build api

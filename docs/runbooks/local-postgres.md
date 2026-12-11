@@ -3,7 +3,7 @@ Prerequisites: working Docker Engine + Compose, bash, openssl, make; no native P
 
 1. From the repository root run `make db-secrets` (creates ignored .secrets files on first use, preserves existing files).
 2. Run `docker compose config -q`, then `make db-verify`. This starts PostgreSQL, provisions databases/roles, applies both baseline migrations, and verifies legitimate app login, limited privileges and denied cross-plane access. Read failures before retrying. A PostgreSQL health probe only tests server acceptance; actual login is checked by verification.
-3. Re-run `make db-verify` to exercise re-application. Then `docker compose restart postgres` and `make db-verify` to rehearse persistence across restart. Inspect `docker compose ps` and `docker compose logs postgres` privately; do not share credentials or sensitive logs.
+3. Re-run `make db-verify` to exercise re-application. Then `docker compose restart postgres` and `make db-check-existing` to check existing migration records and grants without reapplying provisioning or migrations. This demonstrates baseline metadata persistence, not recovery of actual application data. Inspect `docker compose ps` and `docker compose logs postgres` privately; do not share credentials or sensitive logs.
 4. `make dev` starts the native Go API after DB bootstrap. `curl --fail http://127.0.0.1:18080/healthz` verifies process liveness only.
 5. `make stop` stops services without deleting data. Do not run down -v, prune, or remove volumes without explicit approval. Existing volume with missing secrets: restore original secret files; do not regenerate. If bootstrap is partially applied, inspect the existing roles/databases, correct failures, and rerun; no destructive repair.
 
