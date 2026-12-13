@@ -123,6 +123,8 @@ func errorCode(err error) (apperror.Code, int) {
 		return apperror.CodeForbidden, http.StatusForbidden
 	case errors.Is(err, apperror.ErrNotFound):
 		return apperror.CodeNotFound, http.StatusNotFound
+	case errors.Is(err, apperror.ErrMethodNotAllowed):
+		return apperror.CodeMethodNotAllowed, http.StatusMethodNotAllowed
 	case errors.Is(err, apperror.ErrConflict):
 		return apperror.CodeConflict, http.StatusConflict
 	case errors.Is(err, apperror.ErrPayloadTooLarge):

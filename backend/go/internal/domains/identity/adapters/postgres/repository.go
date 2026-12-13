@@ -17,6 +17,8 @@ import (
 
 var ErrNotFound = apperror.ErrNotFound
 
+const transactionRollbackTimeout = 3 * time.Second
+
 type Repository struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
@@ -28,12 +30,19 @@ func (r *Repository) ResolveOrCreate(ctx context.Context, candidate domain.UserI
 	if err != nil {
 		return user, identity, translateError(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	err = scanIdentity(tx.QueryRow(ctx, `SELECT i.id,i.user_id,i.issuer,i.subject,i.email,i.email_verified,i.created_at,i.updated_at,u.status,u.created_at,u.updated_at FROM healthos.user_identities i JOIN healthos.users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2 FOR UPDATE OF i,u`, candidate.Issuer, candidate.Subject), &identity, &user)
+	defer func() { _ = rollbackTransaction(tx) }()
+	err = scanIdentity(tx.QueryRow(ctx, `SELECT i.id,i.user_id,i.issuer,i.subject,i.email,i.email_verified,i.created_at,i.updated_at,u.status,u.created_at,u.updated_at FROM healthos.user_identities i JOIN healthos.users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2 FOR UPDATE OF i`, candidate.Issuer, candidate.Subject), &identity, &user)
 	if err == nil {
 		if candidate.EmailVerified {
 			identity.Email, identity.EmailVerified, identity.UpdatedAt = candidate.Email, true, now
 			_, err = tx.Exec(ctx, `UPDATE healthos.user_identities SET email=$2,email_verified=true,updated_at=$3 WHERE id=$1`, identity.ID, identity.Email, now)
+			if err == nil {
+				var tag pgconn.CommandTag
+				tag, err = tx.Exec(ctx, `UPDATE healthos.user_profiles SET email=$2,updated_at=$3 WHERE user_id=$1`, identity.UserID, identity.Email, now)
+				if err == nil && tag.RowsAffected() != 1 {
+					err = pgx.ErrNoRows
+				}
+			}
 		}
 		if err == nil {
 			err = tx.Commit(ctx)
@@ -62,12 +71,25 @@ func (r *Repository) ResolveOrCreate(ctx context.Context, candidate domain.UserI
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "user_identities_issuer_subject_unique" {
+			if rollbackErr := rollbackTransaction(tx); rollbackErr != nil {
+				return user, identity, translateError(rollbackErr)
+			}
 			return r.lookupIdentity(ctx, candidate.Issuer, candidate.Subject)
 		}
 		return user, identity, translateError(err)
 	}
 	user.CreatedAt, user.UpdatedAt = now, now
 	return user, identity, nil
+}
+
+func rollbackTransaction(tx pgx.Tx) error {
+	cleanup, cancel := context.WithTimeout(context.Background(), transactionRollbackTimeout)
+	defer cancel()
+	err := tx.Rollback(cleanup)
+	if errors.Is(err, pgx.ErrTxClosed) {
+		return nil
+	}
+	return err
 }
 
 func (r *Repository) lookupIdentity(ctx context.Context, issuer, subject string) (domain.User, domain.UserIdentity, error) {
@@ -96,11 +118,28 @@ func (r *Repository) Profile(ctx context.Context, id uuid.UUID) (domain.UserProf
 }
 
 func (r *Repository) UpdateProfile(ctx context.Context, p domain.UserProfile) (domain.UserProfile, error) {
-	err := r.pool.QueryRow(ctx, `UPDATE healthos.user_profiles SET display_name=$2,given_name=$3,family_name=$4,email=$5,updated_at=$6 WHERE user_id=$1 RETURNING updated_at`, p.UserID, p.DisplayName, p.GivenName, p.FamilyName, p.Email, p.UpdatedAt).Scan(&p.UpdatedAt)
+	err := r.pool.QueryRow(ctx, `UPDATE healthos.user_profiles SET display_name=CASE WHEN display_name='' THEN $2 ELSE display_name END,given_name=CASE WHEN given_name='' THEN $3 ELSE given_name END,family_name=CASE WHEN family_name='' THEN $4 ELSE family_name END,updated_at=$5 WHERE user_id=$1 RETURNING display_name,given_name,family_name,email,updated_at`, p.UserID, p.DisplayName, p.GivenName, p.FamilyName, p.UpdatedAt).Scan(&p.DisplayName, &p.GivenName, &p.FamilyName, &p.Email, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
 	return p, translateError(err)
+}
+
+func (r *Repository) UpdateEditableProfile(ctx context.Context, userID uuid.UUID, patch application.ProfilePatch, updatedAt time.Time) (domain.UserProfile, error) {
+	displayName, givenName, familyName := nullableText(patch.DisplayName), nullableText(patch.GivenName), nullableText(patch.FamilyName)
+	var p domain.UserProfile
+	err := r.pool.QueryRow(ctx, `UPDATE healthos.user_profiles SET display_name=COALESCE($2,display_name),given_name=COALESCE($3,given_name),family_name=COALESCE($4,family_name),updated_at=$5 WHERE user_id=$1 RETURNING user_id,display_name,given_name,family_name,email,updated_at`, userID, displayName, givenName, familyName, updatedAt).Scan(&p.UserID, &p.DisplayName, &p.GivenName, &p.FamilyName, &p.Email, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, translateError(err)
+}
+
+func nullableText(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
 
 func (r *Repository) CreateSession(ctx context.Context, s domain.ApplicationSession, digest [32]byte) error {
@@ -110,12 +149,9 @@ func (r *Repository) CreateSession(ctx context.Context, s domain.ApplicationSess
 
 func (r *Repository) SessionByDigest(ctx context.Context, digest [32]byte, now time.Time) (domain.ApplicationSession, error) {
 	var s domain.ApplicationSession
-	err := r.pool.QueryRow(ctx, `SELECT id,user_id,created_at,expires_at,revoked_at,user_agent,ip_address FROM healthos.application_sessions WHERE token_digest=$1 AND revoked_at IS NULL AND expires_at>$2`, digest[:], now).Scan(&s.ID, &s.UserID, &s.CreatedAt, &s.ExpiresAt, &s.RevokedAt, &s.UserAgent, &s.IP)
+	err := r.pool.QueryRow(ctx, `UPDATE healthos.application_sessions SET last_seen_at=$2 WHERE token_digest=$1 AND revoked_at IS NULL AND expires_at>$2 RETURNING id,user_id,created_at,expires_at,revoked_at,user_agent,ip_address`, digest[:], now).Scan(&s.ID, &s.UserID, &s.CreatedAt, &s.ExpiresAt, &s.RevokedAt, &s.UserAgent, &s.IP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
-	}
-	if err == nil {
-		_, err = r.pool.Exec(ctx, `UPDATE healthos.application_sessions SET last_seen_at=$2 WHERE id=$1 AND revoked_at IS NULL`, s.ID, now)
 	}
 	return s, translateError(err)
 }

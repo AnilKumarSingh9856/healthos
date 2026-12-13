@@ -45,7 +45,7 @@ func main() {
 		os.Exit(1)
 	}
 	var ready httpserver.Readiness
-	var identityRoutes http.Handler
+	var identityRoutes httpserver.RouteRegistrar
 	if cfg.Container {
 		control, err := database.OpenLocal(context.Background(), "control", cfg.Container)
 		if err != nil {
@@ -72,11 +72,13 @@ func main() {
 		if cfg.OIDC.Issuer != "" {
 			repo := identitypg.New(control)
 			transport := http.DefaultTransport.(*http.Transport).Clone()
-			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-				if address == "localhost:18081" {
-					address = "keycloak:8080"
+			if cfg.Environment == "development" {
+				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if address == "localhost:18081" {
+						address = "keycloak:8080"
+					}
+					return (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
 				}
-				return (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
 			}
 			onIdentityFailure := func(ctx context.Context, stage string) {
 				event := logger.Error().Str("stage", stage)
@@ -91,12 +93,12 @@ func main() {
 				os.Exit(1)
 			}
 			service := application.NewService(repo, repo, repo, time.Duration(cfg.OIDC.SessionHours)*time.Hour)
-			identityHandler, err := identityhttp.New(service, oidcClient, cfg.OIDC.RedirectURL, cfg.Environment == "production", onIdentityFailure)
+			identityHandler, err := identityhttp.New(service, oidcClient, cfg.OIDC.RedirectURL, cfg.Environment != "development", onIdentityFailure)
 			if err != nil {
 				logger.Error().Msg("identity HTTP configuration failed")
 				os.Exit(1)
 			}
-			identityRoutes = identityHandler.Routes()
+			identityRoutes = identityHandler.RegisterRoutes
 		}
 	}
 	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: httpserver.New(ready, identityRoutes), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}

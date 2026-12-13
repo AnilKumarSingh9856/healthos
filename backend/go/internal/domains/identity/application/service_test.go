@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	"github.com/google/uuid"
@@ -32,13 +34,20 @@ func (f *fakeRepository) ResolveOrCreate(_ context.Context, candidate domain.Use
 		if candidate.EmailVerified {
 			i.Email, i.EmailVerified = candidate.Email, true
 			f.identities[k] = i
+			profile := f.profiles[i.UserID]
+			profile.Email = candidate.Email
+			f.profiles[i.UserID] = profile
 		}
 		return f.users[i.UserID], i, nil
 	}
 	u := domain.NewUser(now)
 	candidate.UserID = u.ID
 	f.identities[k], f.users[u.ID] = candidate, u
-	f.profiles[u.ID] = domain.UserProfile{UserID: u.ID, UpdatedAt: now}
+	email := ""
+	if candidate.EmailVerified {
+		email = candidate.Email
+	}
+	f.profiles[u.ID] = domain.UserProfile{UserID: u.ID, Email: email, UpdatedAt: now}
 	return u, candidate, nil
 }
 func (f *fakeRepository) User(_ context.Context, id uuid.UUID) (domain.User, error) {
@@ -62,8 +71,39 @@ func (f *fakeRepository) Profile(_ context.Context, id uuid.UUID) (domain.UserPr
 func (f *fakeRepository) UpdateProfile(_ context.Context, p domain.UserProfile) (domain.UserProfile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.profiles[p.UserID] = p
-	return p, nil
+	current := f.profiles[p.UserID]
+	if current.DisplayName == "" {
+		current.DisplayName = p.DisplayName
+	}
+	if current.GivenName == "" {
+		current.GivenName = p.GivenName
+	}
+	if current.FamilyName == "" {
+		current.FamilyName = p.FamilyName
+	}
+	current.UpdatedAt = p.UpdatedAt
+	f.profiles[p.UserID] = current
+	return current, nil
+}
+func (f *fakeRepository) UpdateEditableProfile(_ context.Context, userID uuid.UUID, patch ProfilePatch, updatedAt time.Time) (domain.UserProfile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	profile, ok := f.profiles[userID]
+	if !ok {
+		return domain.UserProfile{}, ErrNotFound
+	}
+	if patch.DisplayName != nil {
+		profile.DisplayName = *patch.DisplayName
+	}
+	if patch.GivenName != nil {
+		profile.GivenName = *patch.GivenName
+	}
+	if patch.FamilyName != nil {
+		profile.FamilyName = *patch.FamilyName
+	}
+	profile.UpdatedAt = updatedAt
+	f.profiles[userID] = profile
+	return profile, nil
 }
 func (f *fakeRepository) CreateSession(_ context.Context, s domain.ApplicationSession, d [32]byte) error {
 	f.mu.Lock()
@@ -148,6 +188,40 @@ func TestUnverifiedEmailIsNotSaved(t *testing.T) {
 	}
 }
 
+func TestVerifiedEmailChangesDoNotAcceptUnverifiedReplacement(t *testing.T) {
+	f := newFake()
+	s := NewService(f, f, f, time.Hour)
+	identity := VerifiedIdentity{Issuer: "https://issuer.example", Subject: "email-update", Email: "first@example.test", EmailVerified: true}
+	credential, err := s.SignIn(context.Background(), identity, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.Email, identity.EmailVerified = "unverified@example.test", false
+	if _, err := s.SignIn(context.Background(), identity, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, profile, err := s.Profile(context.Background(), credential.Session.UserID)
+	if err != nil || profile.Email != "first@example.test" {
+		t.Fatalf("unverified email replaced verified email: %q, %v", profile.Email, err)
+	}
+	identity.Email, identity.EmailVerified = "updated@example.test", true
+	if _, err := s.SignIn(context.Background(), identity, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, profile, err = s.Profile(context.Background(), credential.Session.UserID)
+	if err != nil || profile.Email != "updated@example.test" {
+		t.Fatalf("verified email was not synchronized: %q, %v", profile.Email, err)
+	}
+}
+
+func TestSafeMetadataTruncationPreservesUTF8(t *testing.T) {
+	value := strings.Repeat("x", 511) + "名"
+	got := safeMetadata(value, 512)
+	if len(got) > 512 || !utf8.ValidString(got) {
+		t.Fatalf("metadata truncation produced invalid UTF-8 or exceeded limit: %d bytes", len(got))
+	}
+}
+
 func TestConcurrentFirstSignInResolvesStableInternalUser(t *testing.T) {
 	f := newFake()
 	s := NewService(f, f, f, time.Hour)
@@ -219,5 +293,24 @@ func TestRevocationInvalidatesSessionImmediately(t *testing.T) {
 	}
 	if _, _, _, err := s.Authenticate(context.Background(), c.Token); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("revoked session authenticated: %v", err)
+	}
+}
+
+func TestExpiredSessionCannotAuthenticate(t *testing.T) {
+	f := newFake()
+	s := NewService(f, f, f, time.Hour)
+	now := time.Date(2026, 12, 13, 1, 2, 3, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	credential, err := s.SignIn(context.Background(), VerifiedIdentity{Issuer: "https://issuer.example", Subject: "expired-session"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	session := f.sessions[sha256.Sum256([]byte(credential.Token))]
+	session.ExpiresAt = now.Add(-time.Second)
+	f.sessions[sha256.Sum256([]byte(credential.Token))] = session
+	f.mu.Unlock()
+	if _, _, _, err := s.Authenticate(context.Background(), credential.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("expired session authenticated: %v", err)
 	}
 }

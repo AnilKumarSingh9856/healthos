@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 
@@ -81,6 +83,9 @@ func load(dotenvPath string) (Config, error) {
 	if err := k.Unmarshal("", &cfg); err != nil {
 		return Config{}, fmt.Errorf("configuration decoding failed: %w", err)
 	}
+	if cfg.Environment == "production" {
+		return Config{}, errors.New("production runtime configuration is not available in this build")
+	}
 	if cfg.HTTP.Address == "" {
 		cfg.HTTP.Address = "127.0.0.1:8080"
 		if cfg.Container {
@@ -90,6 +95,9 @@ func load(dotenvPath string) (Config, error) {
 	if cfg.OIDC.Issuer != "" || cfg.OIDC.ClientID != "" || cfg.OIDC.RedirectURL != "" {
 		if cfg.OIDC.Issuer == "" || cfg.OIDC.ClientID == "" || cfg.OIDC.RedirectURL == "" {
 			return Config{}, errors.New("OIDC configuration is incomplete")
+		}
+		if err := validateOIDCURLs(cfg.Environment, cfg.OIDC.Issuer, cfg.OIDC.RedirectURL); err != nil {
+			return Config{}, err
 		}
 		if cfg.OIDC.SessionHours == 0 {
 			cfg.OIDC.SessionHours = 12
@@ -102,4 +110,36 @@ func load(dotenvPath string) (Config, error) {
 		return Config{}, errors.New("configuration is invalid")
 	}
 	return cfg, nil
+}
+
+func validateOIDCURLs(environment, issuer, redirect string) error {
+	issuerURL, err := url.Parse(issuer)
+	if err != nil || issuerURL.Host == "" || issuerURL.User != nil || issuerURL.RawQuery != "" || issuerURL.Fragment != "" {
+		return errors.New("OIDC issuer URL is invalid")
+	}
+	redirectURL, err := url.Parse(redirect)
+	if err != nil || redirectURL.Host == "" || redirectURL.User != nil || redirectURL.RawQuery != "" || redirectURL.Fragment != "" {
+		return errors.New("OIDC redirect URL is invalid")
+	}
+	if !supportedOIDCScheme(issuerURL.Scheme) || !supportedOIDCScheme(redirectURL.Scheme) {
+		return errors.New("OIDC URLs must use HTTP or HTTPS")
+	}
+	if issuerURL.Scheme == "http" || redirectURL.Scheme == "http" {
+		if environment != "development" || !loopbackHost(issuerURL.Hostname()) || !loopbackHost(redirectURL.Hostname()) {
+			return errors.New("insecure local OIDC URLs are restricted to development loopback hosts")
+		}
+	}
+	return nil
+}
+
+func supportedOIDCScheme(scheme string) bool {
+	return scheme == "http" || scheme == "https"
+}
+
+func loopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

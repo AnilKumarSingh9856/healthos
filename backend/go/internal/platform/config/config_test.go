@@ -67,14 +67,20 @@ func TestOIDCEnvironmentConfiguration(t *testing.T) {
 	t.Setenv("HEALTHOS_OIDC_REDIRECT_URL", "http://localhost:18080/api/v1/auth/callback")
 	t.Setenv("HEALTHOS_OIDC_SESSION_HOURS", "8")
 	cfg, err := Load()
-	if err != nil { t.Fatal(err) }
-	if cfg.OIDC.ClientID != "healthos-api-dev" || cfg.OIDC.RedirectURL != "http://localhost:18080/api/v1/auth/callback" || cfg.OIDC.SessionHours != 8 { t.Fatalf("OIDC environment fields not decoded: %+v", cfg.OIDC) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OIDC.ClientID != "healthos-api-dev" || cfg.OIDC.RedirectURL != "http://localhost:18080/api/v1/auth/callback" || cfg.OIDC.SessionHours != 8 {
+		t.Fatalf("OIDC environment fields not decoded: %+v", cfg.OIDC)
+	}
 }
 
 func TestOIDCConfigurationMustBeComplete(t *testing.T) {
 	clearConfigEnvironment(t)
 	t.Setenv("HEALTHOS_OIDC_ISSUER", "https://issuer.example")
-	if _, err := Load(); err == nil { t.Fatal("partial OIDC configuration accepted") }
+	if _, err := Load(); err == nil {
+		t.Fatal("partial OIDC configuration accepted")
+	}
 }
 
 func TestLoadRejectsInvalidEnvironmentAndHTTPAddress(t *testing.T) {
@@ -91,6 +97,67 @@ func TestLoadRejectsInvalidEnvironmentAndHTTPAddress(t *testing.T) {
 			t.Setenv(test.key, test.value)
 			if _, err := Load(); err == nil {
 				t.Fatalf("invalid %s accepted", test.name)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsProductionRuntimeConfiguration(t *testing.T) {
+	clearConfigEnvironment(t)
+	t.Setenv("HEALTHOS_ENVIRONMENT", "production")
+	t.Setenv("HEALTHOS_CONTAINER", "1")
+	t.Setenv("HEALTHOS_OIDC_ISSUER", "http://localhost:18081/realms/healthos-dev")
+	t.Setenv("HEALTHOS_OIDC_CLIENT_ID", "healthos-api-dev")
+	t.Setenv("HEALTHOS_OIDC_REDIRECT_URL", "http://localhost:18080/api/v1/auth/callback")
+	if _, err := Load(); err == nil {
+		t.Fatal("production was allowed to use local HTTP/OIDC configuration")
+	}
+}
+
+func TestInsecureOIDCURLsAreDevelopmentOnly(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		environment string
+		issuer      string
+		redirect    string
+		wantErr     bool
+	}{
+		{
+			name:        "development loopback",
+			environment: "development",
+			issuer:      "http://localhost:18081/realms/healthos-dev",
+			redirect:    "http://127.0.0.1:18080/api/v1/auth/callback",
+		},
+		{
+			name:        "test loopback",
+			environment: "test",
+			issuer:      "http://localhost:18081/realms/healthos-dev",
+			redirect:    "http://localhost:18080/api/v1/auth/callback",
+			wantErr:     true,
+		},
+		{
+			name:        "development remote HTTP",
+			environment: "development",
+			issuer:      "http://id.example/realms/healthos",
+			redirect:    "http://localhost:18080/api/v1/auth/callback",
+			wantErr:     true,
+		},
+		{
+			name:        "test HTTPS",
+			environment: "test",
+			issuer:      "https://id.example/realms/healthos",
+			redirect:    "https://api.example/api/v1/auth/callback",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clearConfigEnvironment(t)
+			t.Setenv("HEALTHOS_ENVIRONMENT", test.environment)
+			t.Setenv("HEALTHOS_OIDC_ISSUER", test.issuer)
+			t.Setenv("HEALTHOS_OIDC_CLIENT_ID", "healthos-api-dev")
+			t.Setenv("HEALTHOS_OIDC_REDIRECT_URL", test.redirect)
+			_, err := Load()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Load() error=%v wantErr=%t", err, test.wantErr)
 			}
 		})
 	}

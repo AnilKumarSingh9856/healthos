@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
@@ -90,15 +91,9 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	if resolved.EmailVerified {
 		profile.Email = resolved.Email
 	}
-	if profile.GivenName == "" {
-		profile.GivenName = verified.GivenName
-	}
-	if profile.FamilyName == "" {
-		profile.FamilyName = verified.FamilyName
-	}
-	if profile.DisplayName == "" {
-		profile.DisplayName = verified.DisplayName
-	}
+	profile.GivenName = firstNonEmpty(profile.GivenName, verified.GivenName)
+	profile.FamilyName = firstNonEmpty(profile.FamilyName, verified.FamilyName)
+	profile.DisplayName = firstNonEmpty(profile.DisplayName, verified.DisplayName)
 	profile.UpdatedAt = now
 	if err := profile.Validate(); err != nil {
 		return SessionCredential{}, apperror.Wrap(err, apperror.CodeInvalidRequest)
@@ -190,24 +185,52 @@ func (s *Service) Profile(ctx context.Context, userID uuid.UUID) (domain.User, d
 	return user, profile, nil
 }
 
-func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, displayName, givenName, familyName string) (domain.UserProfile, error) {
-	if len(displayName) > 120 || len(givenName) > 80 || len(familyName) > 80 {
-		return domain.UserProfile{}, ErrInvalidInput
-	}
+func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, patch ProfilePatch) (domain.UserProfile, error) {
 	profile, err := s.profiles.Profile(ctx, userID)
 	if err != nil {
 		return domain.UserProfile{}, operationError("load_profile", err)
 	}
-	profile.DisplayName, profile.GivenName, profile.FamilyName = strings.TrimSpace(displayName), strings.TrimSpace(givenName), strings.TrimSpace(familyName)
-	profile.UpdatedAt = s.now().UTC()
+	now := s.now().UTC()
+	patch.DisplayName, err = applyProfileField(&profile.DisplayName, patch.DisplayName, 120)
+	if err != nil {
+		return domain.UserProfile{}, ErrInvalidInput
+	}
+	patch.GivenName, err = applyProfileField(&profile.GivenName, patch.GivenName, 80)
+	if err != nil {
+		return domain.UserProfile{}, ErrInvalidInput
+	}
+	patch.FamilyName, err = applyProfileField(&profile.FamilyName, patch.FamilyName, 80)
+	if err != nil {
+		return domain.UserProfile{}, ErrInvalidInput
+	}
+	profile.UpdatedAt = now
 	if err := profile.Validate(); err != nil {
 		return domain.UserProfile{}, ErrInvalidInput
 	}
-	updated, err := s.profiles.UpdateProfile(ctx, profile)
+	updated, err := s.profiles.UpdateEditableProfile(ctx, userID, patch, now)
 	if err != nil {
 		return domain.UserProfile{}, operationError("update_profile", err)
 	}
 	return updated, nil
+}
+
+func applyProfileField(current *string, requested *string, limit int) (*string, error) {
+	if requested == nil {
+		return nil, nil
+	}
+	value := strings.TrimSpace(*requested)
+	if utf8.RuneCountInString(value) > limit {
+		return nil, ErrInvalidInput
+	}
+	*current = value
+	return &value, nil
+}
+
+func firstNonEmpty(current, fallback string) string {
+	if current != "" {
+		return current
+	}
+	return fallback
 }
 
 func safeMetadata(value string, max int) string {
@@ -218,7 +241,10 @@ func safeMetadata(value string, max int) string {
 		return r
 	}, value)
 	if len(value) > max {
-		return value[:max]
+		value = value[:max]
+		for !utf8.ValidString(value) {
+			value = value[:len(value)-1]
+		}
 	}
 	return value
 }

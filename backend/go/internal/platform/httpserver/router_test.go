@@ -5,7 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestRouter(t *testing.T) {
@@ -29,6 +32,15 @@ func TestRouter(t *testing.T) {
 			}
 			if tc.method == http.MethodHead && w.Body.Len() != 0 {
 				t.Fatal("HEAD response must not contain a body")
+			}
+			if tc.path == "/private" && !strings.Contains(w.Body.String(), `"error_code":"not_found"`) {
+				t.Fatalf("unmatched route did not use the error envelope: %s", w.Body.String())
+			}
+			if tc.method == http.MethodPost && !strings.Contains(w.Body.String(), `"error_code":"method_not_allowed"`) {
+				t.Fatalf("unsupported method did not use the error envelope: %s", w.Body.String())
+			}
+			if tc.method == http.MethodPost && !strings.Contains(w.Header().Get("Allow"), http.MethodGet) {
+				t.Fatalf("unsupported method omitted Allow header: %v", w.Header())
 			}
 			if tc.method == http.MethodGet && tc.status == 200 && (w.Body.String() != "{\"status\":\"ok\"}\n" || w.Header().Get("Content-Type") != "application/json") {
 				t.Fatalf("unexpected health response: %s", w.Body.String())
@@ -65,8 +77,26 @@ func TestRouterGeneratesRequestCorrelationID(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/private", nil)
 	req.Header.Set(RequestIDHeader, "client-controlled")
-	New(nil, handler).ServeHTTP(w, req)
+	register := func(r chi.Router) { r.Get("/private", handler) }
+	New(nil, register).ServeHTTP(w, req)
 	if contextID == "" || contextID == "client-controlled" || w.Header().Get(RequestIDHeader) != contextID {
 		t.Fatalf("request correlation ID missing or untrusted: context=%q header=%q", contextID, w.Header().Get(RequestIDHeader))
+	}
+}
+
+func TestRouterComposesMultipleModuleRegistrars(t *testing.T) {
+	first := func(r chi.Router) {
+		r.Get("/api/v1/me", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	}
+	second := func(r chi.Router) {
+		r.Get("/api/v1/tenants", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	}
+	handler := New(nil, first, second)
+	for _, path := range []string{"/api/v1/me", "/api/v1/tenants"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("module route %s returned %d", path, w.Code)
+		}
 	}
 }

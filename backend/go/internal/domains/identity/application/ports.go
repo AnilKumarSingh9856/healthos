@@ -16,6 +16,13 @@ type IdentityRepository interface {
 type ProfileRepository interface {
 	Profile(context.Context, uuid.UUID) (domain.UserProfile, error)
 	UpdateProfile(context.Context, domain.UserProfile) (domain.UserProfile, error)
+	UpdateEditableProfile(context.Context, uuid.UUID, ProfilePatch, time.Time) (domain.UserProfile, error)
+}
+
+type ProfilePatch struct {
+	DisplayName *string
+	GivenName   *string
+	FamilyName  *string
 }
 
 type SessionRepository interface {

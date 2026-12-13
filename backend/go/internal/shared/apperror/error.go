@@ -11,6 +11,7 @@ const (
 	CodeUnauthenticated       Code = "unauthenticated"
 	CodeForbidden             Code = "forbidden"
 	CodeNotFound              Code = "not_found"
+	CodeMethodNotAllowed      Code = "method_not_allowed"
 	CodeConflict              Code = "conflict"
 	CodePayloadTooLarge       Code = "payload_too_large"
 	CodeDependencyUnavailable Code = "dependency_unavailable"
@@ -84,6 +85,8 @@ func (c Code) Message() string {
 		return "The request is not permitted."
 	case CodeNotFound:
 		return "The requested resource was not found."
+	case CodeMethodNotAllowed:
+		return "This HTTP method is not allowed for this resource."
 	case CodeConflict:
 		return "The request conflicts with the current resource state."
 	case CodePayloadTooLarge:
@@ -110,7 +113,7 @@ func CodeOf(err error) (Code, bool) {
 func knownCode(code Code) bool {
 	switch code {
 	case CodeInvalidRequest, CodeUnauthenticated, CodeForbidden, CodeNotFound,
-		CodeConflict, CodePayloadTooLarge, CodeDependencyUnavailable, CodeTimeout,
+		CodeMethodNotAllowed, CodeConflict, CodePayloadTooLarge, CodeDependencyUnavailable, CodeTimeout,
 		CodeCanceled, CodeInternal:
 		return true
 	default:
@@ -123,6 +126,7 @@ var (
 	ErrUnauthenticated       = New(CodeUnauthenticated)
 	ErrForbidden             = New(CodeForbidden)
 	ErrNotFound              = New(CodeNotFound)
+	ErrMethodNotAllowed      = New(CodeMethodNotAllowed)
 	ErrConflict              = New(CodeConflict)
 	ErrPayloadTooLarge       = New(CodePayloadTooLarge)
 	ErrDependencyUnavailable = New(CodeDependencyUnavailable)

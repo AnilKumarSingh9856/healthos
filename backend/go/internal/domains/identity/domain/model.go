@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -52,14 +53,14 @@ func NewUserIdentity(userID uuid.UUID, issuer, subject string, now time.Time) (U
 	parsed, err := url.Parse(issuer)
 	secure := parsed != nil && parsed.Scheme == "https"
 	loopbackDev := parsed != nil && parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || func() bool { ip := net.ParseIP(parsed.Hostname()); return ip != nil && ip.IsLoopback() }())
-	if err != nil || !secure && !loopbackDev || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || strings.TrimSpace(subject) == "" {
+	if err != nil || !secure && !loopbackDev || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || strings.TrimSpace(subject) == "" || utf8.RuneCountInString(issuer) > 2048 || utf8.RuneCountInString(subject) > 512 {
 		return UserIdentity{}, ErrInvalidIdentity
 	}
 	if userID == uuid.Nil {
 		return UserIdentity{}, ErrInvalidIdentity
 	}
 	now = now.UTC()
-	return UserIdentity{ID: uuid.New(), UserID: userID, Issuer: strings.TrimSuffix(issuer, "/"), Subject: subject, CreatedAt: now, UpdatedAt: now}, nil
+	return UserIdentity{ID: uuid.New(), UserID: userID, Issuer: issuer, Subject: subject, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 type UserProfile struct {
@@ -72,7 +73,7 @@ type UserProfile struct {
 }
 
 func (p UserProfile) Validate() error {
-	if p.UserID == uuid.Nil || len(p.DisplayName) > 120 || len(p.GivenName) > 80 || len(p.FamilyName) > 80 || len(p.Email) > 254 {
+	if p.UserID == uuid.Nil || utf8.RuneCountInString(p.DisplayName) > 120 || utf8.RuneCountInString(p.GivenName) > 80 || utf8.RuneCountInString(p.FamilyName) > 80 || utf8.RuneCountInString(p.Email) > 254 {
 		return ErrInvalidProfile
 	}
 	return nil

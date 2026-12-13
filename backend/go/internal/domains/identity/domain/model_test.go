@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +33,28 @@ func TestIdentityRejectsUntrustedIssuerShapes(t *testing.T) {
 	}
 	if _, err := NewUserIdentity(uuid.Nil, "https://id.example", "subject", time.Now()); err == nil {
 		t.Fatal("accepted empty user ID")
+	}
+}
+
+func TestIdentityPreservesExactIssuerIdentifier(t *testing.T) {
+	issuer := "https://id.example/realms/healthos/"
+	identity, err := NewUserIdentity(uuid.New(), issuer, "synthetic-subject", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.Issuer != issuer {
+		t.Fatalf("issuer was normalized from %q to %q", issuer, identity.Issuer)
+	}
+}
+
+func TestProfileLimitsCountUnicodeCharacters(t *testing.T) {
+	profile := UserProfile{UserID: uuid.New(), DisplayName: strings.Repeat("名", 120), GivenName: strings.Repeat("名", 80), FamilyName: strings.Repeat("名", 80), Email: strings.Repeat("名", 254)}
+	if err := profile.Validate(); err != nil {
+		t.Fatalf("profile at character limits was rejected: %v", err)
+	}
+	profile.DisplayName += "名"
+	if err := profile.Validate(); err == nil {
+		t.Fatal("profile over character limit was accepted")
 	}
 }
 

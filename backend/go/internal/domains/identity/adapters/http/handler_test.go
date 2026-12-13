@@ -32,8 +32,33 @@ func (r *testRepo) Profile(context.Context, uuid.UUID) (domain.UserProfile, erro
 	return r.profile, nil
 }
 func (r *testRepo) UpdateProfile(_ context.Context, p domain.UserProfile) (domain.UserProfile, error) {
-	r.profile = p
-	return p, nil
+	if r.profile.DisplayName == "" {
+		r.profile.DisplayName = p.DisplayName
+	}
+	if r.profile.GivenName == "" {
+		r.profile.GivenName = p.GivenName
+	}
+	if r.profile.FamilyName == "" {
+		r.profile.FamilyName = p.FamilyName
+	}
+	r.profile.UpdatedAt = p.UpdatedAt
+	return r.profile, nil
+}
+func (r *testRepo) UpdateEditableProfile(_ context.Context, userID uuid.UUID, patch application.ProfilePatch, updatedAt time.Time) (domain.UserProfile, error) {
+	if userID != r.profile.UserID {
+		return domain.UserProfile{}, application.ErrNotFound
+	}
+	if patch.DisplayName != nil {
+		r.profile.DisplayName = *patch.DisplayName
+	}
+	if patch.GivenName != nil {
+		r.profile.GivenName = *patch.GivenName
+	}
+	if patch.FamilyName != nil {
+		r.profile.FamilyName = *patch.FamilyName
+	}
+	r.profile.UpdatedAt = updatedAt
+	return r.profile, nil
 }
 func (r *testRepo) CreateSession(_ context.Context, s domain.ApplicationSession, d [32]byte) error {
 	r.session, r.digest = s, d
@@ -86,7 +111,7 @@ func (testOIDC) Complete(context.Context, string, string, string) (application.V
 func testHandler(t *testing.T) (*Handler, *testRepo, string) {
 	t.Helper()
 	now := time.Now().UTC()
-	r := &testRepo{user: domain.User{ID: uuid.New(), Status: domain.AccountActive, CreatedAt: now, UpdatedAt: now}, profile: domain.UserProfile{UserID: uuid.New(), DisplayName: "Synthetic User"}, session: domain.ApplicationSession{ID: uuid.New(), UserID: uuid.New(), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}
+	r := &testRepo{user: domain.User{ID: uuid.New(), Status: domain.AccountActive, CreatedAt: now, UpdatedAt: now}, profile: domain.UserProfile{UserID: uuid.New(), DisplayName: "Synthetic User", GivenName: "Synthetic", FamilyName: "Person", Email: "synthetic@example.test"}, session: domain.ApplicationSession{ID: uuid.New(), UserID: uuid.New(), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}
 	r.profile.UserID, r.session.UserID = r.user.ID, r.user.ID
 	token := strings.Repeat("s", 43)
 	r.digest = sha256.Sum256([]byte(token))
@@ -118,8 +143,22 @@ func TestHeadProfileReturnsHeadersWithoutBody(t *testing.T) {
 	}
 }
 
+func TestLoginCookieIsSecureWhenConfigured(t *testing.T) {
+	h, _, _ := testHandler(t)
+	secureHandler, err := New(h.service, testOIDC{}, "https://healthos.example/api/v1/auth/callback", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	secureHandler.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/auth/login", nil))
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("secure runtime did not set a Secure, HttpOnly cookie: %#v", cookies)
+	}
+}
+
 func TestPersonalProfileAndStrictPatch(t *testing.T) {
-	h, _, token := testHandler(t)
+	h, repo, token := testHandler(t)
 	routes := h.Routes()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
@@ -147,6 +186,24 @@ func TestPersonalProfileAndStrictPatch(t *testing.T) {
 	routes.ServeHTTP(w, csrf)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("missing Origin accepted: %d", w.Code)
+	}
+
+	patch := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"display_name":"Updated"}`))
+	patch.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	patch.Header.Set("Origin", "http://localhost:18080")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, patch)
+	if w.Code != http.StatusOK || repo.profile.DisplayName != "Updated" || repo.profile.GivenName != "Synthetic" || repo.profile.FamilyName != "Person" || repo.profile.Email != "synthetic@example.test" {
+		t.Fatalf("partial patch changed omitted or provider-owned fields: %d %#v %s", w.Code, repo.profile, w.Body.String())
+	}
+
+	clear := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"given_name":""}`))
+	clear.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	clear.Header.Set("Origin", "http://localhost:18080")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, clear)
+	if w.Code != http.StatusOK || repo.profile.GivenName != "" || repo.profile.DisplayName != "Updated" {
+		t.Fatalf("explicit empty field did not clear only the requested value: %d %#v %s", w.Code, repo.profile, w.Body.String())
 	}
 }
 
@@ -214,6 +271,41 @@ func TestInvalidSessionIdentifierUsesNotFoundEnvelope(t *testing.T) {
 	h.Routes().ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error_code":"not_found"`) {
 		t.Fatalf("invalid identifier response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCrossUserSessionRevocationIsHiddenAsNotFound(t *testing.T) {
+	h, _, token := testHandler(t)
+	foreignSessionID := uuid.New()
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/me/sessions/"+foreignSessionID.String(), nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	req.Header.Set("Origin", "http://localhost:18080")
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error_code":"not_found"`) {
+		t.Fatalf("cross-user session should be indistinguishable from unknown: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestIdentityRouterUsesStandardErrorsForUnknownRoutesAndMethods(t *testing.T) {
+	h, _, token := testHandler(t)
+	for _, test := range []struct {
+		method, path, code string
+		status             int
+	}{
+		{method: http.MethodGet, path: "/api/v1/unknown", code: "not_found", status: http.StatusNotFound},
+		{method: http.MethodPost, path: "/api/v1/me", code: "method_not_allowed", status: http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequest(test.method, test.path, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, req)
+		if w.Code != test.status || !strings.Contains(w.Body.String(), `"error_code":"`+test.code+`"`) {
+			t.Fatalf("%s %s returned %d %s", test.method, test.path, w.Code, w.Body.String())
+		}
+		if test.status == http.StatusMethodNotAllowed && !strings.Contains(w.Header().Get("Allow"), http.MethodGet) {
+			t.Fatalf("unsupported identity method omitted Allow header: %v", w.Header())
+		}
 	}
 }
 

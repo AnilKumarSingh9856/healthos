@@ -13,6 +13,7 @@ import (
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	platformhttpserver "github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
@@ -62,6 +63,15 @@ func New(service *application.Service, oidc OIDCFlow, redirectURL string, secure
 
 func (h *Handler) Routes() http.Handler {
 	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		h.writeError(w, req, apperror.ErrNotFound)
+	})
+	r.MethodNotAllowed(platformhttpserver.MethodNotAllowedHandler(r))
+	return r
+}
+
+func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/api/v1/auth/login", h.login)
 	r.Get("/api/v1/auth/callback", h.callback)
 	r.Group(func(auth chi.Router) {
@@ -74,7 +84,6 @@ func (h *Handler) Routes() http.Handler {
 		auth.Head("/api/v1/me/sessions", h.sessions)
 		auth.With(h.sameOrigin).Delete("/api/v1/me/sessions/{sessionID}", h.revokeSession)
 	})
-	return r
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
@@ -181,9 +190,9 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateProfileRequest struct {
-	DisplayName string `json:"display_name" validate:"max=120"`
-	GivenName   string `json:"given_name" validate:"max=80"`
-	FamilyName  string `json:"family_name" validate:"max=80"`
+	DisplayName *string `json:"display_name" validate:"omitempty,max=120"`
+	GivenName   *string `json:"given_name" validate:"omitempty,max=80"`
+	FamilyName  *string `json:"family_name" validate:"omitempty,max=80"`
 }
 
 func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
@@ -201,7 +210,11 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 		h.writeValidationError(w, r, err)
 		return
 	}
-	profile, err := h.service.UpdateProfile(r.Context(), currentPrincipal(r).user.ID, req.DisplayName, req.GivenName, req.FamilyName)
+	profile, err := h.service.UpdateProfile(r.Context(), currentPrincipal(r).user.ID, application.ProfilePatch{
+		DisplayName: req.DisplayName,
+		GivenName:   req.GivenName,
+		FamilyName:  req.FamilyName,
+	})
 	if err != nil {
 		h.writeError(w, r, err)
 		return

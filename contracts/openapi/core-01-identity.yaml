@@ -8,7 +8,7 @@ info:
     success, message and data. JSON errors use success, message and error_code,
     with optional field-level errors. Responses include a server-generated
     X-Request-ID correlation header. Stable error codes are invalid_request,
-    unauthenticated, forbidden, not_found, conflict, payload_too_large,
+    unauthenticated, forbidden, not_found, method_not_allowed, conflict, payload_too_large,
     dependency_unavailable, request_timeout, request_canceled and internal_error.
     A canceled request is not written to after its context is canceled.
 servers:
@@ -85,7 +85,7 @@ paths:
     patch:
       summary: Update allowlisted personal profile fields
       security: [{ applicationSession: [] }]
-      description: Requires exact same-origin Origin header. Email and account status cannot be changed here. Unknown JSON properties are rejected.
+      description: Requires exact same-origin Origin header. Email and account status cannot be changed here. Unknown JSON properties are rejected. Omitted profile fields remain unchanged; an explicitly empty field clears that value.
       requestBody:
         required: true
         content:
@@ -155,6 +155,12 @@ components:
       type: apiKey
       in: cookie
       name: healthos_session
+  responses:
+    Error:
+      description: Error envelope without provider, token or account details.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
     SuccessResponse:
       type: object
@@ -171,7 +177,7 @@ components:
         message: { type: string, description: Safe client-facing message. }
         error_code:
           type: string
-          enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, payload_too_large, dependency_unavailable, request_timeout, request_canceled, internal_error]
+          enum: [invalid_request, unauthenticated, forbidden, not_found, method_not_allowed, conflict, payload_too_large, dependency_unavailable, request_timeout, request_canceled, internal_error]
         errors:
           type: array
           items: { $ref: '#/components/schemas/FieldError' }
@@ -252,8 +258,3 @@ components:
         expires_at: { type: string, format: date-time }
         current: { type: boolean }
         user_agent: { type: string, maxLength: 512 }
-    Error:
-      description: Error envelope without provider, token or account details.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }

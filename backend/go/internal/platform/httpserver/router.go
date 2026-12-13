@@ -3,13 +3,17 @@ package httpserver
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 type Readiness func(context.Context) error
+type RouteRegistrar func(chi.Router)
 
 const RequestIDHeader = "X-Request-ID"
 
@@ -21,7 +25,7 @@ func RequestID(ctx context.Context) string {
 }
 
 // New exposes only the standard http.Handler contract. Chi is a transport detail.
-func New(ready Readiness, handlers ...http.Handler) http.Handler {
+func New(ready Readiness, modules ...RouteRegistrar) http.Handler {
 	mux := chi.NewRouter()
 	health := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -47,11 +51,15 @@ func New(ready Readiness, handlers ...http.Handler) http.Handler {
 	mux.Head("/healthz", health)
 	mux.Get("/readyz", readiness)
 	mux.Head("/readyz", readiness)
-	for _, handler := range handlers {
-		if handler != nil {
-			mux.Mount("/", handler)
+	for _, register := range modules {
+		if register != nil {
+			register(mux)
 		}
 	}
+	mux.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		_ = response.WriteError(w, r, apperror.ErrNotFound)
+	})
+	mux.MethodNotAllowed(MethodNotAllowedHandler(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := uuid.NewString()
 		w.Header().Set(RequestIDHeader, id)
@@ -60,4 +68,24 @@ func New(ready Readiness, handlers ...http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func MethodNotAllowedHandler(routes chi.Routes) http.HandlerFunc {
+	methods := []string{
+		http.MethodConnect, http.MethodDelete, http.MethodGet, http.MethodHead,
+		http.MethodOptions, http.MethodPatch, http.MethodPost, http.MethodPut,
+		http.MethodTrace, "QUERY",
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		allowed := make([]string, 0, len(methods))
+		for _, method := range methods {
+			if routes.Match(chi.NewRouteContext(), method, r.URL.Path) {
+				allowed = append(allowed, method)
+			}
+		}
+		if len(allowed) != 0 {
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+		}
+		_ = response.WriteError(w, r, apperror.ErrMethodNotAllowed)
+	}
 }
