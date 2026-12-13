@@ -55,3 +55,18 @@ func TestReadiness(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterGeneratesRequestCorrelationID(t *testing.T) {
+	var contextID string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contextID = RequestID(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/private", nil)
+	req.Header.Set(RequestIDHeader, "client-controlled")
+	New(nil, handler).ServeHTTP(w, req)
+	if contextID == "" || contextID == "client-controlled" || w.Header().Get(RequestIDHeader) != contextID {
+		t.Fatalf("request correlation ID missing or untrusted: context=%q header=%q", contextID, w.Header().Get(RequestIDHeader))
+	}
+}

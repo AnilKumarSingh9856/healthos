@@ -24,6 +24,8 @@ for plane in control tenant; do
   assert_denied "$role" "$database" "BEGIN; INSERT INTO healthos.schema_migrations(version,name) VALUES (99999,'probe'); ROLLBACK;"
   assert_denied "$role" postgres 'SELECT 1;'
 done
+identity_privileges=$(db_psql control_app healthos_control control_app -qAt -c "SELECT (has_table_privilege(current_user,'healthos.users','SELECT') AND has_table_privilege(current_user,'healthos.users','INSERT') AND NOT has_column_privilege(current_user,'healthos.users','status','UPDATE') AND has_table_privilege(current_user,'healthos.user_identities','SELECT') AND has_column_privilege(current_user,'healthos.user_identities','email','UPDATE') AND NOT has_column_privilege(current_user,'healthos.user_identities','user_id','UPDATE') AND has_column_privilege(current_user,'healthos.user_profiles','display_name','UPDATE') AND NOT has_column_privilege(current_user,'healthos.user_profiles','user_id','UPDATE') AND has_column_privilege(current_user,'healthos.application_sessions','revoked_at','UPDATE') AND NOT has_column_privilege(current_user,'healthos.application_sessions','user_id','UPDATE') AND has_table_privilege(current_user,'healthos.oidc_login_transactions','DELETE'))::text")
+[[ "$identity_privileges" == true ]] || { echo "Identity runtime privileges are missing or too broad" >&2; exit 1; }
 assert_denied control_app healthos_tenant 'SELECT 1;'
 assert_denied tenant_app healthos_control 'SELECT 1;'
 echo "Database connectivity, restricted roles and cross-plane access checks passed."

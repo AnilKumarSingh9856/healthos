@@ -11,6 +11,7 @@ func clearConfigEnvironment(t *testing.T) {
 	for _, key := range []string{
 		"HEALTHOS_LOAD_DOTENV", "HEALTHOS_CONTAINER", "HEALTHOS_ENVIRONMENT",
 		"HEALTHOS_HTTP_ADDRESS", "HEALTHOS_LOG_LEVEL",
+		"HEALTHOS_OIDC_ISSUER", "HEALTHOS_OIDC_CLIENT_ID", "HEALTHOS_OIDC_REDIRECT_URL", "HEALTHOS_OIDC_SESSION_HOURS",
 	} {
 		value, ok := os.LookupEnv(key)
 		if err := os.Unsetenv(key); err != nil {
@@ -57,6 +58,23 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("invalid log level accepted")
 	}
+}
+
+func TestOIDCEnvironmentConfiguration(t *testing.T) {
+	clearConfigEnvironment(t)
+	t.Setenv("HEALTHOS_OIDC_ISSUER", "http://localhost:18081/realms/healthos-dev")
+	t.Setenv("HEALTHOS_OIDC_CLIENT_ID", "healthos-api-dev")
+	t.Setenv("HEALTHOS_OIDC_REDIRECT_URL", "http://localhost:18080/api/v1/auth/callback")
+	t.Setenv("HEALTHOS_OIDC_SESSION_HOURS", "8")
+	cfg, err := Load()
+	if err != nil { t.Fatal(err) }
+	if cfg.OIDC.ClientID != "healthos-api-dev" || cfg.OIDC.RedirectURL != "http://localhost:18080/api/v1/auth/callback" || cfg.OIDC.SessionHours != 8 { t.Fatalf("OIDC environment fields not decoded: %+v", cfg.OIDC) }
+}
+
+func TestOIDCConfigurationMustBeComplete(t *testing.T) {
+	clearConfigEnvironment(t)
+	t.Setenv("HEALTHOS_OIDC_ISSUER", "https://issuer.example")
+	if _, err := Load(); err == nil { t.Fatal("partial OIDC configuration accepted") }
 }
 
 func TestLoadRejectsInvalidEnvironmentAndHTTPAddress(t *testing.T) {

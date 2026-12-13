@@ -1,6 +1,6 @@
 # Build 00 verification checkpoint
 
-Verification evidence recorded on 2026-12-13. This checkpoint reports local engineering checks only. It does not approve the proposed module sequence, authorize product modules, or establish production readiness.
+Verification evidence recorded on 2026-12-13. This checkpoint reports local engineering checks only. It does not establish production readiness or authorize staging/live release.
 
 ## Environment and repository state
 
@@ -57,8 +57,14 @@ The local secret-volume guard was tested in a temporary fixture with missing/emp
 - No image digest pinning audit, container/image vulnerability scan, SBOM, migration rollback test, backup/restore test, crash-before-ack test, outage/rebalance stress test, or production security review was run.
 - No authenticated OIDC authorization-code/PKCE smoke test was run; no runtime identity/client or product module was implemented.
 - Synthetic RLS checks verify the current foundation fixture only. They do not establish complete product tenant isolation or clinical, regulatory, client, or production approval.
-- Build 00 and its owner-approval gates remain open. Do not promote to staging/live or start dependent product modules based on these local checks.
+- Build 00 production-readiness and owner-approval gates remain open. These local checks do not authorize staging/live promotion or close release gates.
 
 ## Cost-conscious architecture policy
 
-ADR 0009 was fetched from `origin/backend-dev` at `b4c93ff` and its guidance is present in this worktree, together with the upstream cost-policy README and PR guidance. This stabilization adds only a project-scoped Docker bridge network for the existing local Keycloak container; it adds no runtime service, datastore, billable provider, or paid integration. PostgreSQL and Kafka remain attached only to their existing internal networks. The cost and provider-independence requirements in [ADR 0009](../architecture/decisions/0009-cost-conscious-infrastructure.md) remain in force; no notification product implementation or CORE-01 work is included.
+ADR 0009 was fetched from `origin/backend-dev` at `b4c93ff` and its guidance is present in this worktree, together with the upstream cost-policy README and PR guidance. This stabilization adds only a project-scoped Docker bridge network for the existing local Keycloak container; it adds no runtime service, datastore, billable provider, or paid integration. PostgreSQL and Kafka remain attached only to their existing internal networks. The cost and provider-independence requirements in [ADR 0009](../architecture/decisions/0009-cost-conscious-infrastructure.md) remain in force.
+
+## Development-only implementation boundary
+
+Following explicit owner authorization on 2026-12-13, approved vertical slices may be implemented on `backend-dev` using synthetic data while Build 00 production-readiness and release gates remain open. This permits development code, migrations, contracts and local tests within the authorized module scope; it does not certify production safety or authorize staging/main deployment. Do not use external delivery in development by default or add infrastructure without the assessment and approved ADR required by ADR 0009.
+
+Build 01 CORE-01 Universal Identity is the first authorized slice. Its module-specific design and evidence belong in [the CORE-01 design](../architecture/core-01-universal-identity.md), with implementation status in [Build 01](build-01-core-01.md). Requirements reconciliation, negative authentication cases, local Keycloak flow verification and production-readiness controls remain separate completion or release conditions.

@@ -3,11 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	identityhttp "github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/adapters/http"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/adapters/identityprovider"
+	identitypg "github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/adapters/postgres"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/config"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/database"
@@ -39,10 +45,20 @@ func main() {
 		os.Exit(1)
 	}
 	var ready httpserver.Readiness
+	var identityRoutes http.Handler
 	if cfg.Container {
 		control, err := database.OpenLocal(context.Background(), "control", cfg.Container)
 		if err != nil {
-			logger.Error().Msg("control database configuration failed")
+			reason := "pool_initialization"
+			switch {
+			case errors.Is(err, database.ErrUnsupportedLocalConfig):
+				reason = "unsupported_local_config"
+			case errors.Is(err, database.ErrCredentialUnavailable):
+				reason = "credential_unavailable"
+			case errors.Is(err, database.ErrInvalidPoolConfig):
+				reason = "invalid_pool_config"
+			}
+			logger.Error().Str("reason", reason).Msg("control database configuration failed")
 			os.Exit(1)
 		}
 		defer control.Close()
@@ -53,8 +69,37 @@ func main() {
 		}
 		defer tenant.Close()
 		ready = func(ctx context.Context) error { return database.Check(ctx, control, tenant) }
+		if cfg.OIDC.Issuer != "" {
+			repo := identitypg.New(control)
+			transport := http.DefaultTransport.(*http.Transport).Clone()
+			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				if address == "localhost:18081" {
+					address = "keycloak:8080"
+				}
+				return (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
+			}
+			onIdentityFailure := func(ctx context.Context, stage string) {
+				event := logger.Error().Str("stage", stage)
+				if requestID := httpserver.RequestID(ctx); requestID != "" {
+					event = event.Str("request_id", requestID)
+				}
+				event.Msg("identity operation failed")
+			}
+			oidcClient, err := identityprovider.NewWithObserver(context.Background(), identityprovider.OIDCConfig{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, RedirectURL: cfg.OIDC.RedirectURL}, repo, &http.Client{Transport: transport, Timeout: 5 * time.Second}, onIdentityFailure)
+			if err != nil {
+				logger.Error().Msg("OIDC configuration failed")
+				os.Exit(1)
+			}
+			service := application.NewService(repo, repo, repo, time.Duration(cfg.OIDC.SessionHours)*time.Hour)
+			identityHandler, err := identityhttp.New(service, oidcClient, cfg.OIDC.RedirectURL, cfg.Environment == "production", onIdentityFailure)
+			if err != nil {
+				logger.Error().Msg("identity HTTP configuration failed")
+				os.Exit(1)
+			}
+			identityRoutes = identityHandler.Routes()
+		}
 	}
-	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: httpserver.New(ready), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: httpserver.New(ready, identityRoutes), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)

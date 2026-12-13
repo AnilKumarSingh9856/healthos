@@ -15,20 +15,27 @@ import (
 
 var secretPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
+var (
+	ErrUnsupportedLocalConfig = errors.New("unsupported local database configuration")
+	ErrCredentialUnavailable  = errors.New("database credential unavailable or invalid")
+	ErrInvalidPoolConfig      = errors.New("invalid database configuration")
+	ErrPoolInitialization     = errors.New("database pool initialization failed")
+)
+
 // OpenLocal is deliberately development-only. Production requires TLS and reviewed configuration.
 func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool, error) {
 	if !container || (plane != "control" && plane != "tenant") {
-		return nil, errors.New("unsupported local database configuration")
+		return nil, ErrUnsupportedLocalConfig
 	}
 	role := plane + "_app"
 	secret, err := os.ReadFile("/run/secrets/" + role)
 	if err != nil || !secretPattern.MatchString(strings.TrimSpace(string(secret))) {
-		return nil, errors.New("database credential unavailable or invalid")
+		return nil, ErrCredentialUnavailable
 	}
 	u := url.URL{Scheme: "postgres", Host: "postgres:5432", Path: "/healthos_" + plane, User: url.UserPassword(role, strings.TrimSpace(string(secret))), RawQuery: "sslmode=disable"}
 	cfg, err := pgxpool.ParseConfig(u.String())
 	if err != nil {
-		return nil, errors.New("invalid database configuration")
+		return nil, ErrInvalidPoolConfig
 	}
 	cfg.MaxConns = 8
 	cfg.MinConns = 0
@@ -39,7 +46,7 @@ func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "10000"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, errors.New("database pool initialization failed")
+		return nil, ErrPoolInitialization
 	}
 	return pool, nil
 }

@@ -6,12 +6,22 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 type Readiness func(context.Context) error
 
+const RequestIDHeader = "X-Request-ID"
+
+type requestIDKey struct{}
+
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 // New exposes only the standard http.Handler contract. Chi is a transport detail.
-func New(ready Readiness) http.Handler {
+func New(ready Readiness, handlers ...http.Handler) http.Handler {
 	mux := chi.NewRouter()
 	health := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -37,9 +47,17 @@ func New(ready Readiness) http.Handler {
 	mux.Head("/healthz", health)
 	mux.Get("/readyz", readiness)
 	mux.Head("/readyz", readiness)
+	for _, handler := range handlers {
+		if handler != nil {
+			mux.Mount("/", handler)
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := uuid.NewString()
+		w.Header().Set(RequestIDHeader, id)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		mux.ServeHTTP(w, r)
+		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
+		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

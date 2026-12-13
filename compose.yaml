@@ -5,10 +5,14 @@ services:
       context: ./backend/go
     environment:
       HEALTHOS_CONTAINER: "1"
+      HEALTHOS_OIDC_ISSUER: http://localhost:18081/realms/healthos-dev
+      HEALTHOS_OIDC_CLIENT_ID: healthos-api-dev
+      HEALTHOS_OIDC_REDIRECT_URL: http://localhost:18080/api/v1/auth/callback
+      HEALTHOS_OIDC_SESSION_HOURS: "12"
     # Local secret files are owned by the developer; Make exports their UID/GID.
     user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     secrets: [control_app, tenant_app]
-    networks: [default, database]
+    networks: [default, database, identity_access]
     ports:
       - "127.0.0.1:18080:8080"
     read_only: true

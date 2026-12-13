@@ -66,7 +66,7 @@ Domain code never imports HTTP, pgx, Kafka or provider SDKs. Application declare
 - [Developer platform](../../backend/go/internal/domains/developer/README.md) — proposed boundary, not module approval.
 - [AI orchestration and governance](../../backend/go/internal/domains/ai/README.md) — proposed boundary, not module approval.
 
-Each domain reserves domain/, application/ and adapters/. Create concrete adapter subpackages only for approved use cases. Identity includes an example of more detailed adapter directories; no actual identity implementation is present. Domain groupings can accommodate several logical modules, and do not replace the private dependency register.
+Each domain reserves domain/, application/ and adapters/. Create concrete adapter subpackages only for approved use cases. CORE-01 Universal Identity has explicit development-only authorization; this does not authorize implementation of other reserved domains. Domain groupings can accommodate several logical modules, and do not replace the private dependency register.
 
 ## Current-to-target transition
 | Current source | Target responsibility | Condition |
@@ -87,7 +87,7 @@ No existing code moves in this documentation-only increment. This prevents impor
 - Go packages use short, lowercase names. README-only directories do not define packages. Do not create dummy Go code, empty interfaces or unused abstractions to fill them.
 - Write unit tests next to implementation; put cross-package integration, contract and adversarial tests under tests/. Use synthetic data.
 - No confidential documents, secrets or patient data in public GitHub. Full product scope and sequence remain private. No frontend scaffold in this change.
-- Feature work requires approved scope, contracts, data/security design and relevant gates. Build 00 remains open; no CORE-01 implementation authorized by directory creation.
+- Feature work requires explicit authorization, scope, contracts, data/security design and relevant gates. CORE-01 development implementation is owner-authorized; Build 00 production-readiness and release gates remain open.
 - Commit backend-dev, verify and promote via PR to staging; main only for approved live release.
 
 ## Identity provider

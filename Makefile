@@ -22,7 +22,7 @@ db-verify: db-init
 db-check-existing: db-up
 	docker compose run --rm --no-deps db-migrate --verify
 	docker compose run --rm --no-deps db-verify
-dev: db-init
+dev: db-init idp-up
 	docker compose up -d --build api
 stop:
 	docker compose --profile events --profile identity stop

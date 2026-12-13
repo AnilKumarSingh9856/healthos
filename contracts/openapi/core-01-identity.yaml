@@ -1,0 +1,259 @@
+openapi: 3.1.0
+info:
+  title: HealthOS Universal Identity API
+  version: 1.0.0-dev
+  description: >-
+    Development contract for CORE-01. Authentication is delegated to Keycloak;
+    application sessions are opaque and server-side. JSON success responses use
+    success, message and data. JSON errors use success, message and error_code,
+    with optional field-level errors. Responses include a server-generated
+    X-Request-ID correlation header. Stable error codes are invalid_request,
+    unauthenticated, forbidden, not_found, conflict, payload_too_large,
+    dependency_unavailable, request_timeout, request_canceled and internal_error.
+    A canceled request is not written to after its context is canceled.
+servers:
+  - url: http://localhost:18080
+paths:
+  /api/v1/auth/login:
+    get:
+      summary: Begin Keycloak Authorization Code flow with PKCE
+      parameters:
+        - in: query
+          name: return_to
+          schema: { type: string, maxLength: 512 }
+          description: Local path only; external or malformed values fall back to `/`.
+      responses:
+        '302': { description: Redirect to configured issuer; sets short-lived HttpOnly transaction cookie. }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/callback:
+    get:
+      summary: Complete OIDC authorization code callback
+      parameters:
+        - in: query
+          name: code
+          required: true
+          schema: { type: string }
+        - in: query
+          name: state
+          required: true
+          schema: { type: string }
+      responses:
+        '303': { description: Redirect to validated local path; sets opaque HttpOnly application session cookie. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke current application session
+      security: [{ applicationSession: [] }]
+      description: Requires exact same-origin Origin header.
+      responses:
+        '204': { description: Session revoked and cookie expired. }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/me:
+    get:
+      summary: Get authenticated user's own personal profile
+      security: [{ applicationSession: [] }]
+      responses:
+        '200':
+          description: Own account and profile only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    head:
+      summary: Get headers for the authenticated user's own profile
+      security: [{ applicationSession: [] }]
+      responses:
+        '200': { description: Same status and headers as GET; response body omitted. }
+        '401': { description: Authentication error; response body omitted for HEAD. }
+        '503': { description: Dependency error; response body omitted for HEAD. }
+        '504': { description: Timeout; response body omitted for HEAD. }
+        default: { description: Error response body omitted for HEAD. }
+    patch:
+      summary: Update allowlisted personal profile fields
+      security: [{ applicationSession: [] }]
+      description: Requires exact same-origin Origin header. Email and account status cannot be changed here. Unknown JSON properties are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                display_name: { type: string, maxLength: 120 }
+                given_name: { type: string, maxLength: 80 }
+                family_name: { type: string, maxLength: 80 }
+      responses:
+        '200': { description: Updated own profile, content: { application/json: { schema: { $ref: '#/components/schemas/ProfileResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/me/sessions:
+    get:
+      summary: List caller's active application sessions
+      security: [{ applicationSession: [] }]
+      responses:
+        '200':
+          description: Session metadata without token material.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionsResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    head:
+      summary: Get headers for the caller's active sessions
+      security: [{ applicationSession: [] }]
+      responses:
+        '200': { description: Same status and headers as GET; response body omitted. }
+        '401': { description: Authentication error; response body omitted for HEAD. }
+        '503': { description: Dependency error; response body omitted for HEAD. }
+        '504': { description: Timeout; response body omitted for HEAD. }
+        default: { description: Error response body omitted for HEAD. }
+  /api/v1/me/sessions/{sessionID}:
+    delete:
+      summary: Revoke a session owned by the caller
+      security: [{ applicationSession: [] }]
+      description: Requires exact same-origin Origin header. Unknown and other-user session IDs share the same not-found response.
+      parameters:
+        - in: path
+          name: sessionID
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Session revoked; current session cookie is cleared if applicable. }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    applicationSession:
+      type: apiKey
+      in: cookie
+      name: healthos_session
+  schemas:
+    SuccessResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: {}
+    ErrorResponse:
+      type: object
+      required: [success, message, error_code]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string, description: Safe client-facing message. }
+        error_code:
+          type: string
+          enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, payload_too_large, dependency_unavailable, request_timeout, request_canceled, internal_error]
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string, description: Safe field-level message; submitted values are never echoed. }
+    Pagination:
+      type: object
+      required: [page, page_size, total_items, total_pages]
+      properties:
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1 }
+        total_items: { type: integer, minimum: 0 }
+        total_pages: { type: integer, minimum: 0 }
+    PageData:
+      type: object
+      required: [items, pagination]
+      properties:
+        items: { type: array, items: {} }
+        pagination: { $ref: '#/components/schemas/Pagination' }
+    PaginatedResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PageData' }
+    MeResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/MeData' }
+    MeData:
+      type: object
+      required: [id, status, profile]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [active, suspended, closed] }
+        profile: { $ref: '#/components/schemas/Profile' }
+    ProfileResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Profile' }
+    SessionsResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/SessionsData' }
+    SessionsData:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/Session' }
+    Profile:
+      type: object
+      required: [display_name, given_name, family_name, email, updated_at]
+      properties:
+        display_name: { type: string, maxLength: 120 }
+        given_name: { type: string, maxLength: 80 }
+        family_name: { type: string, maxLength: 80 }
+        email: { type: string, maxLength: 254, description: Verified provider attribute; not an identity key. }
+        updated_at: { type: string, format: date-time }
+    Session:
+      type: object
+      required: [id, created_at, expires_at, current, user_agent]
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        current: { type: boolean }
+        user_agent: { type: string, maxLength: 512 }
+    Error:
+      description: Error envelope without provider, token or account details.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }

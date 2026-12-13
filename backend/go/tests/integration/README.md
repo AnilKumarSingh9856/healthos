@@ -1,6 +1,6 @@
 # Integration tests
 
-**Status:** Planned — README-only
+**Status:** CORE-01 integration verification in progress.
 
 ## Responsibility
 Exercise real PostgreSQL/Kafka and cross-package flows.
@@ -17,4 +17,4 @@ No production credentials or shared destructive cleanup.
 ## Completion evidence
 Transactions, persistence, retry, replay and recovery.
 
-A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
+Use dedicated synthetic fixtures and explicit environment-provided local test connection settings. Do not run against production or shared destructive data. Build 00 production and release gates remain open.

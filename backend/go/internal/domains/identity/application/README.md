@@ -1,6 +1,6 @@
 # Universal Identity — application
 
-**Status:** Planned — README-only
+**Status:** CORE-01 development implementation authorized.
 
 ## Responsibility
 Coordinate approved universal identity use cases.
@@ -13,8 +13,9 @@ Application service, dependency inversion and explicit transaction boundaries.
 
 ## Boundary rules
 Depend on domain and small stable primitives; declare needed ports here. Do not import concrete adapters or accept untrusted context as authorization.
+Return typed shared application errors with stable codes and safe messages. Wrap dependency failures without discarding causes; do not import HTTP, Validator, Zerolog or PostgreSQL packages.
 
 ## Completion evidence
 Uniqueness, verified sign-in, session revocation, concurrency and negative authorization. Test use cases with fakes and integration fixtures.
 
-A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
+Reconcile against approved private requirements before declaring CORE-01 complete. Keep private requirements out of public Git; Build 00 production and release gates remain open.

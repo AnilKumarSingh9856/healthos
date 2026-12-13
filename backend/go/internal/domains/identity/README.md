@@ -1,6 +1,6 @@
 # Universal Identity
 
-**Status:** Planned — README-only
+**Status:** CORE-01 development implementation authorized; see [design](../../../../../docs/architecture/core-01-universal-identity.md).
 
 ## Responsibility
 Stable person identity and account lifecycle; integration with an approved identity solution.
@@ -12,9 +12,9 @@ Permanent internal IDs, issuer/subject mapping and personal sessions.
 Pragmatic DDD and hexagonal architecture; domain/application/adapters are ownership boundaries, not separate runtimes.
 
 ## Boundary rules
-Do not implement credentials or auth protocols before the identity ADR and Build 00 gate; no tenant memberships or patient chart merges.
+Do not implement credentials or custom auth protocols; no tenant memberships or patient chart merges. Development implementation must use synthetic data. Build 00 production and release gates remain open.
 
 ## Completion evidence
 Uniqueness, verified sign-in, session revocation, concurrency and negative authorization.
 
-A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
+Reconcile against approved private requirements before declaring CORE-01 complete. Keep private requirements out of public Git.

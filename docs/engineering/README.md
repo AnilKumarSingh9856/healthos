@@ -6,7 +6,7 @@
 Build checklist, quality gates and developer standards.
 
 ## What belongs here
-Build 00 evidence and architecture refactor plan.
+Build 00 evidence, Build 01 vertical-slice evidence and architecture refactor plan.
 
 ## Design pattern
 Evidence-based delivery gates.

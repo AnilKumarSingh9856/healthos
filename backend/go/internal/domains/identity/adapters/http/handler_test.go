@@ -1,0 +1,231 @@
+package http
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/google/uuid"
+)
+
+type testRepo struct {
+	user       domain.User
+	profile    domain.UserProfile
+	session    domain.ApplicationSession
+	digest     [32]byte
+	sessionErr error
+}
+
+func (r *testRepo) ResolveOrCreate(context.Context, domain.UserIdentity, time.Time) (domain.User, domain.UserIdentity, error) {
+	return r.user, domain.UserIdentity{}, nil
+}
+func (r *testRepo) User(context.Context, uuid.UUID) (domain.User, error) { return r.user, nil }
+func (r *testRepo) Profile(context.Context, uuid.UUID) (domain.UserProfile, error) {
+	return r.profile, nil
+}
+func (r *testRepo) UpdateProfile(_ context.Context, p domain.UserProfile) (domain.UserProfile, error) {
+	r.profile = p
+	return p, nil
+}
+func (r *testRepo) CreateSession(_ context.Context, s domain.ApplicationSession, d [32]byte) error {
+	r.session, r.digest = s, d
+	return nil
+}
+func (r *testRepo) SessionByDigest(_ context.Context, d [32]byte, now time.Time) (domain.ApplicationSession, error) {
+	if r.sessionErr != nil {
+		return domain.ApplicationSession{}, r.sessionErr
+	}
+	if d != r.digest || !r.session.ActiveAt(now) {
+		return domain.ApplicationSession{}, application.ErrNotFound
+	}
+	return r.session, nil
+}
+func (r *testRepo) Sessions(_ context.Context, uid uuid.UUID, now time.Time) ([]domain.ApplicationSession, error) {
+	if uid == r.user.ID && r.session.ActiveAt(now) {
+		return []domain.ApplicationSession{r.session}, nil
+	}
+	return []domain.ApplicationSession{}, nil
+}
+func (r *testRepo) RevokeSession(_ context.Context, uid, sid uuid.UUID, now time.Time) (bool, error) {
+	if uid != r.user.ID || sid != r.session.ID {
+		return false, nil
+	}
+	r.session.RevokedAt = &now
+	return true, nil
+}
+func (r *testRepo) RevokeByDigest(_ context.Context, d [32]byte, now time.Time) error {
+	if d == r.digest {
+		r.session.RevokedAt = &now
+	}
+	return nil
+}
+func (r *testRepo) CreateLoginTransaction(context.Context, application.LoginTransaction) error {
+	return nil
+}
+func (r *testRepo) ConsumeLoginTransaction(context.Context, string, time.Time) (application.LoginTransaction, bool, error) {
+	return application.LoginTransaction{}, false, nil
+}
+
+type testOIDC struct{}
+
+func (testOIDC) Begin(context.Context, string) (string, string, error) {
+	return "https://id.example/authorize", strings.Repeat("t", 43), nil
+}
+func (testOIDC) Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error) {
+	return application.VerifiedIdentity{}, "/", nil
+}
+
+func testHandler(t *testing.T) (*Handler, *testRepo, string) {
+	t.Helper()
+	now := time.Now().UTC()
+	r := &testRepo{user: domain.User{ID: uuid.New(), Status: domain.AccountActive, CreatedAt: now, UpdatedAt: now}, profile: domain.UserProfile{UserID: uuid.New(), DisplayName: "Synthetic User"}, session: domain.ApplicationSession{ID: uuid.New(), UserID: uuid.New(), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}
+	r.profile.UserID, r.session.UserID = r.user.ID, r.user.ID
+	token := strings.Repeat("s", 43)
+	r.digest = sha256.Sum256([]byte(token))
+	s := application.NewService(r, r, r, time.Hour)
+	h, err := New(s, testOIDC{}, "http://localhost:18080/api/v1/auth/callback", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, r, token
+}
+
+func TestAuthenticationRequiresServerSession(t *testing.T) {
+	h, _, _ := testHandler(t)
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestHeadProfileReturnsHeadersWithoutBody(t *testing.T) {
+	h, _, token := testHandler(t)
+	req := httptest.NewRequest(http.MethodHead, "/api/v1/me", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("Content-Length") == "" {
+		t.Fatalf("HEAD response must contain representation headers only: status=%d headers=%v body=%q", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestPersonalProfileAndStrictPatch(t *testing.T) {
+	h, _, token := testHandler(t)
+	routes := h.Routes()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	w := httptest.NewRecorder()
+	routes.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Synthetic User") {
+		t.Fatalf("profile response: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"success":true`) || !strings.Contains(w.Body.String(), `"data":`) {
+		t.Fatalf("profile response did not use the success envelope: %s", w.Body.String())
+	}
+	bad := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"display_name":"changed","status":"admin"}`))
+	bad.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	bad.Header.Set("Origin", "http://localhost:18080")
+	bad.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, bad)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown fields accepted: %d", w.Code)
+	}
+	csrf := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"display_name":"changed"}`))
+	csrf.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	csrf.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, csrf)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("missing Origin accepted: %d", w.Code)
+	}
+}
+
+func TestProfileValidationAndMalformedJSONUseErrorEnvelope(t *testing.T) {
+	h, _, token := testHandler(t)
+	routes := h.Routes()
+	for _, tc := range []struct {
+		name string
+		body string
+		code string
+	}{
+		{name: "invalid field", body: `{"display_name":"` + strings.Repeat("x", 121) + `"}`, code: "invalid_request"},
+		{name: "malformed JSON", body: `{"display_name":`, code: "invalid_request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(tc.body))
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+			req.Header.Set("Origin", "http://localhost:18080")
+			w := httptest.NewRecorder()
+			routes.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"success":false`) || !strings.Contains(w.Body.String(), `"error_code":"`+tc.code+`"`) {
+				t.Fatalf("unexpected error response: %d %s", w.Code, w.Body.String())
+			}
+			if tc.name == "invalid field" && !strings.Contains(w.Body.String(), `"field":"display_name"`) {
+				t.Fatalf("field validation error missing: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestProfilePatchRejectsOversizedJSON(t *testing.T) {
+	h, _, token := testHandler(t)
+	body := `{"display_name":"` + strings.Repeat("x", 17<<10) + `"}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	req.Header.Set("Origin", "http://localhost:18080")
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), `"error_code":"payload_too_large"`) {
+		t.Fatalf("oversized request was not reported safely: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSessionDependencyFailureIsNotReportedAsUnauthenticated(t *testing.T) {
+	h, repo, token := testHandler(t)
+	repo.sessionErr = apperror.Wrap(errors.New("synthetic database error"), apperror.CodeDependencyUnavailable)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"error_code":"dependency_unavailable"`) {
+		t.Fatalf("dependency failure mapped incorrectly: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "synthetic database error") {
+		t.Fatal("dependency details leaked to the response")
+	}
+}
+
+func TestInvalidSessionIdentifierUsesNotFoundEnvelope(t *testing.T) {
+	h, _, token := testHandler(t)
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/me/sessions/not-a-uuid", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	req.Header.Set("Origin", "http://localhost:18080")
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error_code":"not_found"`) {
+		t.Fatalf("invalid identifier response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLoginUsesHttpOnlyTransactionCookieAndSafeReturnPath(t *testing.T) {
+	h, _, _ := testHandler(t)
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/auth/login?return_to=https://evil.example", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/authorize" {
+		t.Fatalf("login response %d %q", w.Code, w.Header().Get("Location"))
+	}
+	cookie := w.Result().Cookies()[0]
+	if cookie.Name != transactionCookie || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Value != strings.Repeat("t", 43) {
+		t.Fatalf("unsafe transaction cookie: %#v", cookie)
+	}
+}

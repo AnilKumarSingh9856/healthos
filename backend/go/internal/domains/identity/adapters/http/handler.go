@@ -1,0 +1,320 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+)
+
+const (
+	sessionCookie             = "healthos_session"
+	transactionCookie         = "healthos_oidc_tx"
+	oidcTransactionTTL        = 5 * time.Minute
+	maxRequestBodyBytes int64 = 16 << 10
+)
+
+type OIDCFlow interface {
+	Begin(context.Context, string) (string, string, error)
+	Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error)
+}
+
+type Handler struct {
+	service   *application.Service
+	oidc      OIDCFlow
+	secure    bool
+	origin    string
+	onFailure func(context.Context, string)
+}
+
+type principal struct {
+	user    domain.User
+	profile domain.UserProfile
+	session domain.ApplicationSession
+}
+
+type principalKey struct{}
+
+func New(service *application.Service, oidc OIDCFlow, redirectURL string, secureCookies bool, onFailure ...func(context.Context, string)) (*Handler, error) {
+	u, err := url.Parse(redirectURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, errors.New("invalid OIDC redirect URL")
+	}
+	h := &Handler{service: service, oidc: oidc, secure: secureCookies, origin: u.Scheme + "://" + u.Host}
+	if len(onFailure) > 0 {
+		h.onFailure = onFailure[0]
+	}
+	return h, nil
+}
+
+func (h *Handler) Routes() http.Handler {
+	r := chi.NewRouter()
+	r.Get("/api/v1/auth/login", h.login)
+	r.Get("/api/v1/auth/callback", h.callback)
+	r.Group(func(auth chi.Router) {
+		auth.Use(h.authenticate)
+		auth.Get("/api/v1/me", h.me)
+		auth.Head("/api/v1/me", h.me)
+		auth.With(h.sameOrigin).Patch("/api/v1/me", h.updateProfile)
+		auth.With(h.sameOrigin).Post("/api/v1/auth/logout", h.logout)
+		auth.Get("/api/v1/me/sessions", h.sessions)
+		auth.Head("/api/v1/me/sessions", h.sessions)
+		auth.With(h.sameOrigin).Delete("/api/v1/me/sessions/{sessionID}", h.revokeSession)
+	})
+	return r
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	returnTo := safeReturnTo(r.URL.Query().Get("return_to"))
+	url, txID, err := h.oidc.Begin(r.Context(), returnTo)
+	if err != nil {
+		h.fail(r.Context(), "identity_login")
+		h.writeError(w, r, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: transactionCookie, Value: txID, Path: "/api/v1/auth/callback", HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode, MaxAge: int(oidcTransactionTTL / time.Second), Expires: time.Now().Add(oidcTransactionTTL)})
+	http.Redirect(w, r, url, http.StatusFound)
+}
+
+func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(transactionCookie)
+	http.SetCookie(w, expiredCookie(transactionCookie, "/api/v1/auth/callback", h.secure))
+	if err != nil {
+		h.writeError(w, r, apperror.ErrInvalidRequest)
+		return
+	}
+	state, stateOK := exactlyOne(r.URL.Query()["state"])
+	code, codeOK := exactlyOne(r.URL.Query()["code"])
+	if !stateOK || !codeOK {
+		h.writeError(w, r, apperror.ErrInvalidRequest)
+		return
+	}
+	identity, returnTo, err := h.oidc.Complete(r.Context(), cookie.Value, state, code)
+	if err != nil {
+		if _, ok := apperror.CodeOf(err); !ok {
+			err = apperror.ErrUnauthenticated
+		}
+		h.writeError(w, r, err)
+		return
+	}
+	remote := r.RemoteAddr
+	if host, _, splitErr := net.SplitHostPort(remote); splitErr == nil {
+		remote = host
+	}
+	credential, err := h.service.SignIn(r.Context(), identity, r.UserAgent(), remote)
+	if err != nil {
+		if !isOperationalError(err) || errors.Is(err, domain.ErrInactiveUser) || errors.Is(err, application.ErrInvalidInput) || errors.Is(err, domain.ErrInvalidProfile) {
+			err = apperror.ErrUnauthenticated
+		}
+		h.writeError(w, r, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: credential.Token, Path: "/api/v1", HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode, Expires: credential.Session.ExpiresAt, MaxAge: int(time.Until(credential.Session.ExpiresAt).Seconds())})
+	http.Redirect(w, r, returnTo, http.StatusSeeOther)
+}
+
+func (h *Handler) fail(ctx context.Context, stage string) {
+	if h.onFailure != nil {
+		h.onFailure(ctx, stage)
+	}
+}
+
+func isOperationalError(err error) bool {
+	code, ok := apperror.CodeOf(err)
+	if !ok {
+		return false
+	}
+	switch code {
+	case apperror.CodeDependencyUnavailable, apperror.CodeTimeout, apperror.CodeCanceled, apperror.CodeInternal:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Handler) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(sessionCookie)
+		if err != nil {
+			h.writeError(w, r, apperror.ErrUnauthenticated)
+			return
+		}
+		user, profile, session, err := h.service.Authenticate(r.Context(), cookie.Value)
+		if err != nil {
+			if errors.Is(err, apperror.ErrUnauthenticated) {
+				http.SetCookie(w, expiredCookie(sessionCookie, "/api/v1", h.secure))
+			}
+			h.writeError(w, r, err)
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalKey{}, principal{user: user, profile: profile, session: session})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (h *Handler) sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != h.origin {
+			h.writeError(w, r, apperror.ErrForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
+	p := currentPrincipal(r)
+	h.writeSuccess(w, r, http.StatusOK, "Account loaded.", map[string]any{"id": p.user.ID, "status": p.user.Status, "profile": profileResponse(p.profile)})
+}
+
+type updateProfileRequest struct {
+	DisplayName string `json:"display_name" validate:"max=120"`
+	GivenName   string `json:"given_name" validate:"max=80"`
+	FamilyName  string `json:"family_name" validate:"max=80"`
+}
+
+func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
+	var req updateProfileRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			h.writeError(w, r, apperror.ErrPayloadTooLarge)
+		} else {
+			h.writeError(w, r, apperror.ErrInvalidRequest)
+		}
+		return
+	}
+	if err := validation.Struct(req); err != nil {
+		h.writeValidationError(w, r, err)
+		return
+	}
+	profile, err := h.service.UpdateProfile(r.Context(), currentPrincipal(r).user.ID, req.DisplayName, req.GivenName, req.FamilyName)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.writeSuccess(w, r, http.StatusOK, "Profile updated.", profileResponse(profile))
+}
+
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		if err := h.service.RevokeCurrent(r.Context(), cookie.Value); err != nil {
+			h.writeError(w, r, err)
+			return
+		}
+	}
+	http.SetCookie(w, expiredCookie(sessionCookie, "/api/v1", h.secure))
+	h.writeSuccess(w, r, http.StatusNoContent, "", nil)
+}
+
+func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.ListSessions(r.Context(), currentPrincipal(r).user.ID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	result := make([]map[string]any, 0, len(items))
+	for _, s := range items {
+		result = append(result, map[string]any{"id": s.ID, "created_at": s.CreatedAt, "expires_at": s.ExpiresAt, "current": s.ID == currentPrincipal(r).session.ID, "user_agent": s.UserAgent})
+	}
+	h.writeSuccess(w, r, http.StatusOK, "Sessions loaded.", map[string]any{"sessions": result})
+}
+
+func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "sessionID"))
+	if err != nil {
+		h.writeError(w, r, apperror.ErrNotFound)
+		return
+	}
+	p := currentPrincipal(r)
+	if err := h.service.RevokeSession(r.Context(), p.user.ID, id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if id == p.session.ID {
+		http.SetCookie(w, expiredCookie(sessionCookie, "/api/v1", h.secure))
+	}
+	h.writeSuccess(w, r, http.StatusNoContent, "", nil)
+}
+
+func (h *Handler) writeSuccess(w http.ResponseWriter, r *http.Request, status int, message string, data any) {
+	if err := response.WriteSuccess(w, r, status, message, data); err != nil {
+		h.fail(r.Context(), "identity_response_write")
+	}
+}
+
+func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var operation *application.OperationError
+	if errors.As(err, &operation) {
+		h.fail(r.Context(), "identity_"+operation.Stage)
+	}
+	if writeErr := response.WriteError(w, r, err); writeErr != nil {
+		h.fail(r.Context(), "identity_response_write")
+	}
+}
+
+func (h *Handler) writeValidationError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeErr := response.WriteValidationError(w, r, err); writeErr != nil {
+		h.fail(r.Context(), "identity_response_write")
+	}
+}
+
+func currentPrincipal(r *http.Request) principal {
+	return r.Context().Value(principalKey{}).(principal)
+}
+
+func profileResponse(p domain.UserProfile) map[string]any {
+	return map[string]any{"display_name": p.DisplayName, "given_name": p.GivenName, "family_name": p.FamilyName, "email": p.Email, "updated_at": p.UpdatedAt}
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	defer r.Body.Close()
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(out); err != nil {
+		return err
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return errors.New("multiple JSON values")
+	}
+	return nil
+}
+
+func safeReturnTo(value string) string {
+	if value == "" {
+		return "/"
+	}
+	if len(value) > 512 || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\\\r\n") {
+		return "/"
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(u.Path, "/") {
+		return "/"
+	}
+	return value
+}
+
+func exactlyOne(values []string) (string, bool) {
+	if len(values) != 1 || values[0] == "" {
+		return "", false
+	}
+	return values[0], true
+}
+
+func expiredCookie(name, path string, secure bool) *http.Cookie {
+	return &http.Cookie{Name: name, Value: "", Path: path, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)}
+}

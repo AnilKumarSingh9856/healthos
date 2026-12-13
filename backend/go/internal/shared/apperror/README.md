@@ -1,12 +1,12 @@
 # Application errors
 
-**Status:** Planned — README-only
+**Status:** Implemented — reusable application errors
 
 ## Responsibility
 Stable semantic error categories independent of HTTP and SQL.
 
 ## What belongs here
-Error codes, wrapping and classification.
+Stable error codes, safe public messages, typed wrapping and classification. Preserve underlying causes for `errors.Is`/`errors.As` without exposing them in API responses.
 
 ## Design pattern
 Typed errors and errors.Is/As.
@@ -15,6 +15,6 @@ Typed errors and errors.Is/As.
 Never carry secrets or raw clinical data; map transport status in response adapter.
 
 ## Completion evidence
-Error matching, wrapping and safe mapping tests.
+Tests cover matching, wrapping, typed access, safe messages and adapter/status mapping in the platform response package.
 
-A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
+Do not add transport status codes, SQL-specific errors or unreviewed catch-all codes here. Translate dependency errors at adapter boundaries and map stable codes to HTTP in `platform/httpserver/response`.

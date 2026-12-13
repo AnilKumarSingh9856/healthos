@@ -12,6 +12,6 @@ Local: one empty development realm (healthos-dev), separate PostgreSQL database 
 Alternatives: custom Go authentication (rejected due to protocol/security maintenance burden), other managed or self-hosted IdPs (not selected). Keycloak's additional JVM memory, upgrades, availability and operational security responsibilities are accepted tradeoffs.
 
 ## Evidence required
-Run local runbook and verify database isolation, credentials, realm persistence, image security and memory. Implement exact issuer/audience/signature/expiry validation and OIDC authorization-code + PKCE with reviewed libraries and server-side sessions only after design gates. No product identity code or deployment authorized by this ADR. Build 00 remains open; previous dependency-lock and database/event integration failures remain outstanding. No staging/main promotion before verification.
+Run the local runbook and verify database isolation, credentials, realm persistence, image security and memory. CORE-01 development implementation is separately authorized on 2026-12-13; it must use exact issuer/audience/signature/expiry validation, OIDC authorization-code + PKCE with reviewed libraries and server-side sessions. Build 00 production-readiness gates remain open. No staging/main promotion before verification and explicit approval.
 
 References: https://www.keycloak.org/2026/11/keycloak-2682-released ; https://www.keycloak.org/getting-started/getting-started-docker ; https://www.keycloak.org/server/containers ; https://www.keycloak.org/server/configuration-production .

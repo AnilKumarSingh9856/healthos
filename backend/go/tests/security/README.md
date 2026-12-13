@@ -1,12 +1,12 @@
 # Security tests
 
-**Status:** Planned — README-only
+**Status:** CORE-01 security verification in progress.
 
 ## Responsibility
 Verify trust boundaries and adversarial failures.
 
 ## What belongs here
-Authorization, tenant isolation, redaction and token/session negative tests once approved.
+OIDC state/nonce/PKCE negative cases, authentication, CSRF, session ownership/revocation and redaction tests. Tenant isolation is outside CORE-01.
 
 ## Design pattern
 Negative and abuse-case testing.
@@ -17,4 +17,4 @@ Use synthetic data; never bypass runtime policy for convenience.
 ## Completion evidence
 Denied access, missing context and no secret leakage.
 
-A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
+Tests use synthetic data only. Build 00 production and release gates remain open.

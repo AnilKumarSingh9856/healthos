@@ -1,0 +1,51 @@
+package application
+
+import (
+	"context"
+	"time"
+
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/google/uuid"
+)
+
+type IdentityRepository interface {
+	ResolveOrCreate(context.Context, domain.UserIdentity, time.Time) (domain.User, domain.UserIdentity, error)
+	User(context.Context, uuid.UUID) (domain.User, error)
+}
+
+type ProfileRepository interface {
+	Profile(context.Context, uuid.UUID) (domain.UserProfile, error)
+	UpdateProfile(context.Context, domain.UserProfile) (domain.UserProfile, error)
+}
+
+type SessionRepository interface {
+	CreateSession(context.Context, domain.ApplicationSession, [32]byte) error
+	SessionByDigest(context.Context, [32]byte, time.Time) (domain.ApplicationSession, error)
+	Sessions(context.Context, uuid.UUID, time.Time) ([]domain.ApplicationSession, error)
+	RevokeSession(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error)
+	RevokeByDigest(context.Context, [32]byte, time.Time) error
+}
+
+type LoginTransaction struct {
+	ID          string
+	StateDigest [32]byte
+	Nonce       string
+	Verifier    string
+	ReturnTo    string
+	ExpiresAt   time.Time
+}
+
+type LoginTransactionRepository interface {
+	CreateLoginTransaction(context.Context, LoginTransaction) error
+	ConsumeLoginTransaction(context.Context, string, time.Time) (LoginTransaction, bool, error)
+}
+
+type VerifiedIdentity struct {
+	Issuer        string
+	Subject       string
+	Email         string
+	EmailVerified bool
+	DisplayName   string
+	GivenName     string
+	FamilyName    string
+}
