@@ -4,20 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/config"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/database"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/events"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/observability/logging"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-func publish(ctx context.Context, pool *pgxpool.Pool, client *kgo.Client) error {
+func publish(ctx context.Context, pool *pgxpool.Pool, client *kgo.Client, logger zerolog.Logger) error {
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
 		claim, err := events.ClaimNext(attempt, pool)
@@ -45,7 +47,7 @@ func publish(ctx context.Context, pool *pgxpool.Pool, client *kgo.Client) error 
 			return finishErr
 		}
 		if err != nil {
-			slog.Warn("synthetic publication failed; retry scheduled or quarantined")
+			logger.Warn().Msg("synthetic publication failed; retry scheduled or quarantined")
 		}
 	}
 	return ctx.Err()
@@ -79,8 +81,8 @@ func consume(ctx context.Context, pool *pgxpool.Pool, client *kgo.Client) error 
 	return ctx.Err()
 }
 
-func run(ctx context.Context) error {
-	pool, err := database.OpenLocal(ctx, "control")
+func run(ctx context.Context, cfg config.Config, logger zerolog.Logger) error {
+	pool, err := database.OpenLocal(ctx, "control", cfg.Container)
 	if err != nil {
 		return err
 	}
@@ -110,7 +112,7 @@ func run(ctx context.Context) error {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 2)
-	go func() { done <- publish(child, pool, producer) }()
+	go func() { done <- publish(child, pool, producer, logger) }()
 	go func() { done <- consume(child, pool, consumer) }()
 	first := <-done
 	cancel()
@@ -122,11 +124,20 @@ func run(ctx context.Context) error {
 }
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	cfg, err := config.Load()
+	if err != nil {
+		_, _ = os.Stderr.WriteString("configuration invalid\n")
+		os.Exit(1)
+	}
+	logger, err := logging.New(os.Stderr, cfg.Log.Level, "worker")
+	if err != nil {
+		_, _ = os.Stderr.WriteString("logger configuration invalid\n")
+		os.Exit(1)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
-		slog.Error("synthetic worker stopped; inspect dependency health")
+	if err := run(ctx, cfg, logger); err != nil {
+		logger.Error().Msg("synthetic worker stopped; inspect dependency health")
 		os.Exit(1)
 	}
 }

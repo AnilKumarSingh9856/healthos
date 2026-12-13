@@ -191,7 +191,7 @@ services:
       - ./infrastructure/keycloak/start-local.sh:/idp/start-local.sh:ro
       - ./infrastructure/keycloak/realms:/opt/keycloak/data/import:ro
     secrets: [keycloak_db, keycloak_admin]
-    networks: [database, identity]
+    networks: [database, identity, identity_access]
     ports:
       - "127.0.0.1:18081:8080"
     mem_limit: 1536m
@@ -205,6 +205,8 @@ networks:
     internal: true
   identity:
     internal: true
+  identity_access:
+    driver: bridge
 volumes:
   postgres_data:
   kafka_data:

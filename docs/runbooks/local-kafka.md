@@ -16,4 +16,4 @@ Inspect logs privately with `docker compose --profile events logs kafka`; inspec
 
 The JVM image needs the temporary upstream JRE mitigation configured in compose.yaml. Review current security advisories and fixed JRE availability before any non-development use. No staging or production broker is configured here.
 
-Pending checks: Docker config/pull/start, topic verification, restart replay, image digest and security scan, measured memory and disk; JSON schema validator, client integration, outbox/inbox and duplicate-effect tests, tenant access, multi-broker and outage recovery. Record results; do not assume checks passed.
+Verification note (2026-12-13): Compose validation, broker start, topic configuration, acknowledged publish/exact partition replay, and record persistence across broker-container recreation passed. The end-to-end outbox/inbox duplicate-effect check also passed with one durable effect. Shell/JSON syntax checks passed. Image digest/security scan, measured resource use, independent schema validation, host-power-loss durability, multi-broker and outage/rebalance recovery remain unverified.

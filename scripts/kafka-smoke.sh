@@ -51,13 +51,13 @@ first=$(make_event "$event_one" 1)
 second=$(make_event "$event_two" 2)
 expected=$(printf '%s\n%s' "$first" "$second")
 printf '%s\n' "$expected" | cli kafka-console-producer.sh --topic "$topic" \
-  --producer-property acks=all --producer-property enable.idempotence=true \
-  --producer-property delivery.timeout.ms=30000 --producer-property request.timeout.ms=10000
+  --command-property acks=all --command-property enable.idempotence=true \
+  --command-property delivery.timeout.ms=30000 --command-property request.timeout.ms=10000
 assert_records() {
   local end actual
   end=$(latest_offset)
   [[ "$end" == "$((start+2))" ]] || fail "Expected exactly two new records; check for concurrent writers or failed production"
-  actual=$(cli kafka-console-consumer.sh --topic "$topic" --partition 0 --offset "$start" --max-messages 2 --timeout-ms 20000 --consumer-property isolation.level=read_committed)
+  actual=$(cli kafka-console-consumer.sh --topic "$topic" --partition 0 --offset "$start" --max-messages 2 --timeout-ms 20000 --command-property isolation.level=read_committed)
   [[ "$actual" == "$expected" ]] || fail "Payload or partition order mismatch"
 }
 assert_records

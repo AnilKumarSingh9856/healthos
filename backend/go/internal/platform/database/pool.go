@@ -16,8 +16,8 @@ import (
 var secretPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 // OpenLocal is deliberately development-only. Production requires TLS and reviewed configuration.
-func OpenLocal(ctx context.Context, plane string) (*pgxpool.Pool, error) {
-	if os.Getenv("HEALTHOS_CONTAINER") != "1" || (plane != "control" && plane != "tenant") {
+func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool, error) {
+	if !container || (plane != "control" && plane != "tenant") {
 		return nil, errors.New("unsupported local database configuration")
 	}
 	role := plane + "_app"
