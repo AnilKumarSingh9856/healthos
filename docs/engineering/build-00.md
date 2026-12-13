@@ -10,3 +10,6 @@ Chi v5.5.0 replaces ServeMux in the current HTTP transport; existing health/read
 
 ## Identity infrastructure update
 Keycloak 26.8.2 approved and local Compose profile, dedicated database/owner, local secret generation, synthetic realm and discovery/JWKS verification scripts committed. Runtime verification and actual authenticated API flow remain pending. No CORE-01 product implementation or live users. See ADR 0008 and local-keycloak runbook.
+
+## Cost-conscious architecture policy
+ADR 0009 is owner-approved. Keep notification and workflow orchestration in Go, reuse existing PostgreSQL/Kafka/worker infrastructure, reserve provider adapters and tenant-managed account support for approved modules. No new runtime services, dependencies or paid connections added by this documentation increment. Existing CI, dependency lock, Keycloak runtime and Build 00 acceptance requirements remain unresolved.
