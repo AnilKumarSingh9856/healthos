@@ -1,0 +1,19 @@
+# Local Kafka foundation runbook
+Prerequisites: Docker Compose, bash, make, timeout and flock on Linux. No host Java or Kafka installation required. Synthetic development only.
+
+From a reconciled backend-dev checkout:
+```sh
+make kafka-up
+make kafka-init
+make kafka-verify
+make kafka-verify-restart
+make kafka-status
+```
+
+kafka-init declares and checks one controlled probe topic. kafka-verify writes two unique synthetic JSON records and reads them back at exact offsets in partition 0, asserting count, payload and ordering. kafka-verify-restart repeats the check after explicitly recreating the broker container without removing its named volume. Run only when no other writers use the synthetic topic; a host file lock serializes these scripts. No clinical data or real tenants allowed. The test checks acknowledged broker records, not fsync after host power loss or multi-broker availability.
+
+Inspect logs privately with `docker compose --profile events logs kafka`; inspect the pulled image digest and JRE version, compare security advisories and record exact results. Healthcheck queries Kafka metadata; it is not a guarantee of business delivery. Topic retention is bounded by time/bytes per partition, not a hard storage cap. Monitor disk usage. Use `make kafka-stop` to stop without deleting data; never prune or remove volumes without approval. No external Kafka port. Do not change cluster ID for an existing volume.
+
+The JVM image needs the temporary upstream JRE mitigation configured in compose.yaml. Review current security advisories and fixed JRE availability before any non-development use. No staging or production broker is configured here.
+
+Pending checks: Docker config/pull/start, topic verification, restart replay, image digest and security scan, measured memory and disk; JSON schema validator, client integration, outbox/inbox and duplicate-effect tests, tenant access, multi-broker and outage recovery. Record results; do not assume checks passed.

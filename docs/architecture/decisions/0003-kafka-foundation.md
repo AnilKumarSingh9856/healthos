@@ -1,0 +1,12 @@
+# ADR: Kafka event streaming foundation
+Status: owner-approved technology; development implementation pending runtime verification.
+
+Use Apache Kafka (official JVM image apache/kafka:4.4.0, supported release verified 2026-12-11), KRaft only. No RabbitMQ, ZooKeeper or custom wire protocol. Keep native Go modular monolith and PostgreSQL source of truth. Kafka is asynchronous, not the authoritative clinical store or synchronous authorization path.
+
+Local only: one combined broker/controller, static single-member quorum, isolated internal Compose network, no host ports, named storage, replication/min ISR 1. Explicit events profile; 2 GiB container memory limit, 768 MiB broker max heap. Disabled automatic topic creation and deletion. Single synthetic topic with 1 partition and limited retention; no product events. PLAINTEXT without ACLs is allowed only for this isolated synthetic development setup; container network isolation is not tenant authorization.
+
+Apply the upstream temporary JRE mitigation (-XX:-UseBASE64Intrinsics) for CVE-2026-114938 pending patched image and security review. Check image digest, JRE version, current advisories and scan results before staging. Do not treat the mitigation as certification or a substitute for patching. References: https://kafka.apache.org/downloads/ ; https://kafka.apache.org/44/getting-started/docker/ ; https://kafka.apache.org/blog/2026/11/19/mitigating-cve-2026-114938-java4shell-in-apache-kafka-deployments/ .
+
+Future Go client ADR: compare franz-go, maintained alternatives, compatibility, bounded retry, observability, licensing and security. Use a maintained client, not a homegrown Kafka implementation. Production proposals: multi-failure-domain brokers/controllers, replication 3/min ISR 2, acks all, idempotent producers, TLS/authentication/ACLs, durable monitoring and tested recovery. Sizing and topology require separate load and failure tests.
+
+Business delivery must use transactional outbox/inbox, per-aggregate keys and version checks, bounded retries and quarantine, durable application processing before offset commit, idempotent external side effects. Kafka idempotence alone does not guarantee exactly-once effects. Do not put PHI, credentials or full records in broad topics. Retention, replay authorization, data residency and deletion need domain review. No clinical emergency workflows may rely solely on Kafka. The current smoke test proves only broker-level behavior if executed; it is not an outbox/inbox test.

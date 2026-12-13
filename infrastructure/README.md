@@ -1,0 +1,20 @@
+# Infrastructure
+
+**Status:** Mixed — existing source plus planned structure
+
+## Responsibility
+Local and eventually approved deployment configuration.
+
+## What belongs here
+PostgreSQL, Kafka and reserved deployment/provider support.
+
+## Design pattern
+Infrastructure as code and reproducible environments.
+
+## Boundary rules
+No secrets or production access configuration; Docker-first, no Kubernetes without ADR.
+
+## Completion evidence
+Config validation, runtime checks and security review.
+
+A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
