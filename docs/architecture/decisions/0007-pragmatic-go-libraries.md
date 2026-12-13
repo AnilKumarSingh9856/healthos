@@ -3,7 +3,7 @@
 Status: owner-approved library direction; Chi source integration committed; remaining library integrations and verification pending.
 
 ## Decision
-Keep Go's net/http server and public handler contracts. Adopt Chi v5 for route grouping, path parameters and middleware composition; pin v5.5.0 initially. Restrict Chi imports to HTTP transport packages. This supersedes ADR 0001's exclusion of Chi and the earlier standard-library-only logging direction. No change to PostgreSQL, Kafka, Docker-first, domain-first modular monolith or Keycloak exclusion.
+Keep Go's net/http server and public handler contracts. Adopt Chi v5 for route grouping, path parameters and middleware composition; pin v5.5.0 initially. Restrict Chi imports to HTTP transport packages. This supersedes ADR 0001's exclusion of Chi and the earlier standard-library-only logging direction. No change to PostgreSQL, Kafka, Docker-first, domain-first modular monolith ; Keycloak decision superseded separately by ADR 0008.
 
 Adopt Zerolog for structured logging, Koanf v2 for typed configuration, go-playground/validator v10 for boundary validation, and Godotenv for explicit local-development .env loading. Add their versions and authentic checksum lock only when implementing those packages, not as unused dependencies. Keep business rules and permission checks independent of validation tags and provider SDKs. Use native constructors, not a framework or global service locator.
 

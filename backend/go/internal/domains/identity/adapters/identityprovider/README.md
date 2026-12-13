@@ -6,13 +6,13 @@
 Integrate the reviewed identity solution.
 
 ## What belongs here
-Provider implementation, verifier adapter and tests; no vendor chosen.
+Provider implementation, verifier adapter and tests; Keycloak selected by ADR 0008.
 
 ## Design pattern
 Adapter to established protocols and maintained libraries.
 
 ## Boundary rules
-Keycloak excluded; no custom cryptography or OAuth/OIDC protocol implementation. No code before ADR.
+Keycloak via reviewed OIDC libraries; no custom cryptography or OAuth/OIDC protocol implementation. No product code before Build 00 and client/session design gates.
 
 ## Completion evidence
 Issuer/audience/signature/expiry, revocation, recovery and threat-model tests.

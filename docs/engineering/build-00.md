@@ -7,3 +7,6 @@ Verification not performed in chat: Docker/SQL/Kafka integration, Go 1.27.5 depe
 
 ## Library decision update
 Chi v5.5.0 replaces ServeMux in the current HTTP transport; existing health/readiness endpoints remain standard http.Handler. Zerolog, Koanf, Validator and Godotenv are approved but integration is planned, not claimed implemented. The existing dependency lock and database/event integration failures remain blockers. See ADR 0007.
+
+## Identity infrastructure update
+Keycloak 26.8.2 approved and local Compose profile, dedicated database/owner, local secret generation, synthetic realm and discovery/JWKS verification scripts committed. Runtime verification and actual authenticated API flow remain pending. No CORE-01 product implementation or live users. See ADR 0008 and local-keycloak runbook.

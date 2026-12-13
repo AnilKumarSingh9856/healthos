@@ -1,7 +1,7 @@
 # Local only: run nonroot application containers as the secret file owner.
 export HEALTHOS_UID := $(shell id -u)
 export HEALTHOS_GID := $(shell id -g)
-.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify
+.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify idp-secrets idp-up idp-verify idp-status idp-stop
 check:
 	cd backend/go && test -z "$$(gofmt -l cmd internal)"
 	cd backend/go && go vet ./...
@@ -25,9 +25,9 @@ db-check-existing: db-up
 dev: db-init
 	docker compose up -d --build api
 stop:
-	docker compose --profile events stop
+	docker compose --profile events --profile identity stop
 status:
-	docker compose --profile events ps
+	docker compose --profile events --profile identity ps
 logs:
 	docker compose logs -f api
 
@@ -47,3 +47,18 @@ kafka-stop:
 
 delivery-verify: db-init kafka-up
 	bash scripts/delivery-verify.sh
+
+# Explicit opt-in identity provider, synthetic development only.
+idp-secrets: db-secrets
+	bash scripts/idp-secrets.sh
+idp-up: db-up idp-secrets
+	docker compose run --rm --no-deps db-provision
+	docker compose --profile identity run --rm --no-deps idp-provision
+	docker compose --profile identity up -d --no-deps keycloak
+	bash scripts/idp-verify.sh
+idp-verify:
+	bash scripts/idp-verify.sh
+idp-status:
+	docker compose --profile identity ps keycloak
+idp-stop:
+	docker compose --profile identity stop keycloak

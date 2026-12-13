@@ -89,3 +89,6 @@ No existing code moves in this documentation-only increment. This prevents impor
 - No confidential documents, secrets or patient data in public GitHub. Full product scope and sequence remain private. No frontend scaffold in this change.
 - Feature work requires approved scope, contracts, data/security design and relevant gates. Build 00 remains open; no CORE-01 implementation authorized by directory creation.
 - Commit backend-dev, verify and promote via PR to staging; main only for approved live release.
+
+## Identity provider
+Keycloak is approved by ADR 0008. Development infrastructure is in [infrastructure/keycloak](../../infrastructure/keycloak/README.md). The Go adapter remains reserved until CORE-01 is approved. Keycloak does not own healthcare authorization.

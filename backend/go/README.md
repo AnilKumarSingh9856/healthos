@@ -12,7 +12,7 @@ cmd, internal, migrations, tests, Dockerfile, go.mod and authentic go.sum.
 Domain-first modular monolith; ports and adapters where they clarify responsibility.
 
 ## Boundary rules
-Native net/http server with Chi v5 routing; PostgreSQL authoritative; Kafka asynchronous. No Keycloak, RabbitMQ or ZooKeeper. Keep Chi in transport packages; approved config/log/validation libraries in their platform adapters. No new Go module per domain.
+Native net/http server with Chi v5 routing; PostgreSQL authoritative; Kafka asynchronous. Keycloak is the approved IdP; no RabbitMQ or ZooKeeper. Keep Chi in transport packages; approved config/log/validation libraries in their platform adapters. No new Go module per domain.
 
 ## Completion evidence
 Go formatting, vet, race, build, vulnerability checks, lockfile, contract and integration gates.

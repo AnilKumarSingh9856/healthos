@@ -152,10 +152,58 @@ services:
       retries: 6
       start_period: 30s
     stop_grace_period: 45s
+  idp-provision:
+    image: postgres:17.12-bookworm
+    profiles: [identity]
+    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
+    networks: [database]
+    environment:
+      PGHOST: postgres
+      PGCONNECT_TIMEOUT: "5"
+    entrypoint: ["bash", "/idp/provision.sh"]
+    volumes:
+      - ./infrastructure/keycloak:/idp:ro
+      - ./infrastructure/postgres:/ops:ro
+    secrets: [db_admin, keycloak_db]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    profiles: [identity]
+    # Local bind-mounted secret files are readable only by the developer UID.
+    # The image uses group 0 for writable application directories.
+    user: "${HEALTHOS_UID:-65532}:0"
+    entrypoint: ["/bin/bash", "/idp/start-local.sh"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/healthos_keycloak
+      KC_DB_USERNAME: keycloak_app
+      KC_BOOTSTRAP_ADMIN_USERNAME: healthos-local-admin
+      KC_HOSTNAME: http://localhost:18081
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_SERVER_ASYNC_BOOTSTRAP: "false"
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+    volumes:
+      - ./infrastructure/keycloak/start-local.sh:/idp/start-local.sh:ro
+      - ./infrastructure/keycloak/realms:/opt/keycloak/data/import:ro
+    secrets: [keycloak_db, keycloak_admin]
+    networks: [database, identity]
+    ports:
+      - "127.0.0.1:18081:8080"
+    mem_limit: 1536m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 45s
 networks:
   database:
     internal: true
   events:
+    internal: true
+  identity:
     internal: true
 volumes:
   postgres_data:
@@ -171,3 +219,7 @@ secrets:
     file: ./.secrets/tenant_migrator
   tenant_app:
     file: ./.secrets/tenant_app
+  keycloak_db:
+    file: ./.secrets/keycloak_db
+  keycloak_admin:
+    file: ./.secrets/keycloak_admin
