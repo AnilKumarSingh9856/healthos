@@ -1,0 +1,20 @@
+# Typed runtime configuration
+
+**Status:** Planned — README-only
+
+## Responsibility
+Configuration for API, worker and migration processes; environment and file-based secret loading.
+
+## What belongs here
+config.go, api.go, worker.go, validation.go, *_test.go; no actual credentials.
+
+## Design pattern
+Typed immutable configuration and fail-fast validation.
+
+## Boundary rules
+No hard-coded production endpoints, insecure fallback or global mutable config. Redact secrets.
+
+## Completion evidence
+Table-driven tests for missing, invalid and development-only configuration.
+
+A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
