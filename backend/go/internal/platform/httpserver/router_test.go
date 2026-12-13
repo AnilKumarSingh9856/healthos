@@ -18,12 +18,17 @@ func TestRouter(t *testing.T) {
 		{http.MethodPost, "/healthz", 405},
 		{http.MethodGet, "/private", 404},
 		{http.MethodGet, "/readyz", 503},
+		{http.MethodHead, "/readyz", 503},
+		{http.MethodPost, "/readyz", 405},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			New(nil).ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
 			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 				t.Fatalf("unexpected response: %d %v", w.Code, w.Header())
+			}
+			if tc.method == http.MethodHead && w.Body.Len() != 0 {
+				t.Fatal("HEAD response must not contain a body")
 			}
 			if tc.method == http.MethodGet && tc.status == 200 && (w.Body.String() != "{\"status\":\"ok\"}\n" || w.Header().Get("Content-Type") != "application/json") {
 				t.Fatalf("unexpected health response: %s", w.Body.String())

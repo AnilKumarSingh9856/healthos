@@ -9,7 +9,7 @@ Small technical validation helpers shared by multiple adapters.
 Field parsing, bounds and validation result mapping.
 
 ## Design pattern
-Validate at trust boundaries; domain owns invariants.
+Use go-playground/validator v10 for boundary structs and map errors safely; domain owns invariants and authorization.
 
 ## Boundary rules
 No catch-all business rules or generic utils dump.

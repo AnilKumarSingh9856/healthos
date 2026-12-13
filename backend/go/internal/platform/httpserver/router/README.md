@@ -1,6 +1,6 @@
 # Route assembly
 
-**Status:** Planned — README-only
+**Status:** Planned — README-only; current Chi router is in parent httpserver/router.go
 
 ## Responsibility
 Register infrastructure routes and mount explicitly supplied module routes.
@@ -9,7 +9,7 @@ Register infrastructure routes and mount explicitly supplied module routes.
 router.go, routes.go, middleware composition and tests.
 
 ## Design pattern
-Native ServeMux with explicit dependencies.
+Chi v5 route assembly with explicit dependencies; expose standard http.Handler and keep business packages independent.
 
 ## Boundary rules
 Do not expose routes without reviewed authentication/authorization and versioning. Domain routes live in their HTTP adapters.

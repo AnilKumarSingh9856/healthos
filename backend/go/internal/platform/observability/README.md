@@ -6,7 +6,7 @@
 Structured logs, metrics, trace propagation and runtime instrumentation.
 
 ## What belongs here
-logging.go using slog; metrics/, tracing/ as required.
+logging/ using Zerolog; metrics/, tracing/ as required. Existing entry points use slog until the logging refactor is verified.
 
 ## Design pattern
 Vendor-neutral instrumentation and correlation.

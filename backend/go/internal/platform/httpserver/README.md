@@ -1,4 +1,4 @@
-# Native HTTP server
+# HTTP server (net/http + Chi)
 
 **Status:** Mixed — existing source plus planned structure
 
@@ -9,10 +9,10 @@ Own net/http server setup and transport concerns; current router.go implements h
 server.go, lifecycle.go, router/, middleware/, handlers/, response/ and tests.
 
 ## Design pattern
-Standard-library HTTP composition.
+Standard http.Handler composition with Chi routing.
 
 ## Boundary rules
-No Echo/Chi; business handlers live in owning domains; preserve current endpoints.
+Chi v5 is restricted to HTTP transport; no Echo; business handlers live in owning domains; preserve current endpoints.
 
 ## Completion evidence
 HTTP contract, timeouts, shutdown and security header tests.

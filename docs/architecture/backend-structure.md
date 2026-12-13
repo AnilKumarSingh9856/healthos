@@ -82,7 +82,7 @@ Each domain reserves domain/, application/ and adapters/. Create concrete adapte
 No existing code moves in this documentation-only increment. This prevents import/Docker/CI breakage while the existing failed integration run is investigated. Existing package paths remain the source of truth until a reviewed refactor lands.
 
 ## Engineering rules
-- Use native Go net/http and slog; pgx and franz-go are current selected adapters. Do not introduce extra frameworks or vendors by copying another repository.
+- Use net/http with Chi v5 in transport. Zerolog, Koanf v2, Validator v10 and explicit development-only Godotenv are approved for the upcoming configuration/logging refactor; pgx and franz-go remain the selected database and event adapters. Do not introduce unrelated frameworks or vendors by copying another repository.
 - Keep code local to its owner; avoid giant shared model/service/repository registries.
 - Go packages use short, lowercase names. README-only directories do not define packages. Do not create dummy Go code, empty interfaces or unused abstractions to fill them.
 - Write unit tests next to implementation; put cross-package integration, contract and adversarial tests under tests/. Use synthetic data.

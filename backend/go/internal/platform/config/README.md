@@ -9,7 +9,7 @@ Configuration for API, worker and migration processes; environment and file-base
 config.go, api.go, worker.go, validation.go, *_test.go; no actual credentials.
 
 ## Design pattern
-Typed immutable configuration and fail-fast validation.
+Typed immutable configuration using Koanf v2 and Validator v10, with explicit Godotenv loading only for opt-in local runs. Runtime environment overrides local file values; mounted secrets supply credentials. No unconditional autoload.
 
 ## Boundary rules
 No hard-coded production endpoints, insecure fallback or global mutable config. Redact secrets.
