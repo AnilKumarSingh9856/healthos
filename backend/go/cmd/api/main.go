@@ -45,6 +45,31 @@ func main() {
 		_, _ = os.Stderr.WriteString("logger configuration invalid\n")
 		os.Exit(1)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "identity-cleanup" {
+		if !cfg.Container || cfg.Environment != "development" {
+			logger.Error().Msg("identity cleanup is restricted to local development containers")
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		pool, err := database.OpenLocal(ctx, "control", cfg.Container)
+		if err != nil {
+			logger.Error().Msg("identity cleanup database unavailable")
+			os.Exit(1)
+		}
+		defer pool.Close()
+		count, err := identitypg.New(pool).PurgeOldSessions(ctx)
+		if err != nil {
+			logger.Error().Msg("identity cleanup failed")
+			os.Exit(1)
+		}
+		logger.Info().Int("removed_sessions", count).Msg("identity cleanup batch complete")
+		return
+	}
+	if len(os.Args) != 1 {
+		logger.Error().Msg("unsupported API command")
+		os.Exit(1)
+	}
 	var ready httpserver.Readiness
 	var identityRoutes httpserver.RouteRegistrar
 	if cfg.Container {

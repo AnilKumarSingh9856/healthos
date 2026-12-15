@@ -38,3 +38,8 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Registration and synthetic email verification passed CI at c32de56 (run 49490058562).
 - Add provider-hosted phone settings, verified phone observation synchronization, owner-only contact listing and migration 0008. See docs/engineering/core-01-phone-verification.md. Live verification pending; no SMS or privileged provider token in application runtime.
 - Phone change/revocation is reflected on subsequent login. Live delivery, UI and abuse-control evidence are outstanding. Continue to password recovery only after reviewing the phone increment.
+
+## CORE-01 remaining authentication work
+- Owner deferred further phone verification. Retain f82492f's passing code and test baseline.
+- Hosted recovery/security entry, provider password/TOTP verification, local rate limiting, transactional identity security history and explicit bounded development retention added. See docs/engineering/core-01-security-completion.md.
+- Pending CI, passkeys and external identity linking browser/provider proof, provider-wide revocation propagation, actual email delivery, recovery-code acceptance, production abuse/retention policy and full audit integration. Do not claim full CORE-01 acceptance.

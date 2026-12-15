@@ -669,3 +669,69 @@ func TestPostgresPhoneProofRetirementAndOwnerScope(t *testing.T) {
 	}
 	assertPhone(user.ID, "")
 }
+
+func TestPostgresIdentitySecurityHistoryAndRetention(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	now := time.Now().UTC()
+	candidate, err := domain.NewUserIdentity(uuid.New(), "https://retention.synthetic.invalid", uuid.NewString(), now.Add(-40*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now.Add(-40*24*time.Hour))
+	if err != nil {
+		t.Fatal("create synthetic retention owner")
+	}
+	cleanupSyntheticUser(t, cleanupPool, user.ID)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := cleanupPool.Exec(ctx, `DELETE FROM healthos.identity_security_events WHERE user_id=$1`, user.ID); err != nil {
+			t.Error("clean synthetic security history")
+		}
+	})
+	create := func(created, expires time.Time) domain.ApplicationSession {
+		t.Helper()
+		s := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, UserIdentityID: identity.ID, CreatedAt: created, LastSeenAt: created, ExpiresAt: expires}
+		digest := sha256.Sum256([]byte(uuid.NewString()))
+		if err := repo.CreateSession(ctx, s, digest); err != nil {
+			t.Fatal("create synthetic session")
+		}
+		return s
+	}
+	old := create(now.Add(-40*24*time.Hour), now.Add(-39*24*time.Hour))
+	recent := create(now.Add(-2*time.Hour), now.Add(-time.Hour))
+	active := create(now, now.Add(time.Hour))
+	revoked := create(now.Add(-40*24*time.Hour), now.Add(-39*24*time.Hour))
+	if ok, err := repo.RevokeSession(ctx, user.ID, revoked.ID, now.Add(-38*24*time.Hour)); err != nil || !ok {
+		t.Fatal("revoke old synthetic session")
+	}
+	var count int
+	if err := cleanupPool.QueryRow(ctx, `SELECT count(*) FROM healthos.identity_security_events WHERE user_id=$1 AND event_type='session_created'`, user.ID).Scan(&count); err != nil || count != 4 {
+		t.Fatal("session creation did not produce durable security history")
+	}
+	if err := cleanupPool.QueryRow(ctx, `SELECT count(*) FROM healthos.identity_security_events WHERE session_id=$1 AND event_type='session_revoked'`, revoked.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatal("session revocation did not produce durable security history")
+	}
+	if _, err := p.Exec(ctx, `DELETE FROM healthos.application_sessions WHERE id=$1`, active.ID); err == nil {
+		t.Fatal("runtime role can bypass retention floor")
+	}
+	if _, err := p.Exec(ctx, `DELETE FROM healthos.identity_security_events WHERE user_id=$1`, user.ID); err == nil {
+		t.Fatal("runtime role can erase security history")
+	}
+	if err := p.QueryRow(ctx, `SELECT healthos.purge_old_identity_sessions($1)`, user.ID).Scan(&count); err != nil || count != 2 {
+		t.Fatal("retention maintenance did not remove exactly the two old sessions")
+	}
+	for _, session := range []domain.ApplicationSession{old, revoked, recent, active} {
+		var exists bool
+		err := p.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM healthos.application_sessions WHERE id=$1)`, session.ID).Scan(&exists)
+		if err != nil || exists != (session.ID == recent.ID || session.ID == active.ID) {
+			t.Fatal("retention deleted an active/recent session or kept an old session")
+		}
+	}
+	if err := cleanupPool.QueryRow(ctx, `SELECT count(*) FROM healthos.identity_security_events WHERE user_id=$1`, user.ID).Scan(&count); err != nil || count != 5 {
+		t.Fatal("retention removed durable security history")
+	}
+}

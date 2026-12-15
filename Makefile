@@ -61,3 +61,8 @@ idp-status:
 	docker compose --profile identity ps zitadel zitadel-login zitadel-proxy
 idp-stop:
 	docker compose --profile identity stop zitadel-proxy zitadel-login zitadel
+
+# Explicit local development maintenance: at most 500 old inactive sessions.
+.PHONY: identity-cleanup
+identity-cleanup:
+	docker compose exec -T api /healthos-api identity-cleanup
