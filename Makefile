@@ -23,7 +23,7 @@ db-check-existing: db-up
 	docker compose run --rm --no-deps db-migrate --verify
 	docker compose run --rm --no-deps db-verify
 dev: db-init idp-up
-	HEALTHOS_OIDC_CLIENT_ID="$(cat .secrets/zitadel-client-id)" docker compose up -d --build api
+	bash scripts/api-up.sh
 stop:
 	docker compose --profile events --profile identity stop
 status:
