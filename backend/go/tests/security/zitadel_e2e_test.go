@@ -119,7 +119,7 @@ func beginSyntheticAuthorizationAt(t *testing.T, env liveConfig, route, prompt s
 	}
 	q := next.Query()
 	clientID := q.Get("client_id")
-	if q.Get("prompt") != prompt || clientID == "" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("nonce") == "" || q.Get("redirect_uri") != localAPI+"/api/v1/auth/callback" {
+	if !strings.Contains(" "+q.Get("scope")+" ", " phone ") || q.Get("prompt") != prompt || clientID == "" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("nonce") == "" || q.Get("redirect_uri") != localAPI+"/api/v1/auth/callback" {
 		t.Fatal("authorization request does not contain required OIDC/PKCE parameters")
 	}
 
@@ -284,6 +284,8 @@ func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 		}
 	})
 
+	assertVerifiedSyntheticPhone(t, flow.client)
+
 	replay, err := http.NewRequest(http.MethodGet, flow.callbackURL.String(), nil)
 	if err != nil {
 		t.Fatal("prepare synthetic callback replay")
@@ -401,6 +403,37 @@ func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatal("missing transaction was not rejected")
+	}
+}
+
+func assertVerifiedSyntheticPhone(t *testing.T, client *http.Client) {
+	t.Helper()
+	resp, err := client.Get(localAPI + "/api/v1/me/contacts")
+	if err != nil {
+		t.Fatal("read authenticated contact list")
+	}
+	defer resp.Body.Close()
+	var result struct {
+		Data []struct {
+			Type       string     `json:"type"`
+			Value      string     `json:"value"`
+			VerifiedAt *time.Time `json:"verified_at"`
+		} `json:"data"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil {
+		t.Fatal("contact list failed")
+	}
+	count := 0
+	for _, contact := range result.Data {
+		if contact.Type == "phone" {
+			count++
+			if contact.Value != "+12025550102" || contact.VerifiedAt == nil {
+				t.Fatal("verified provider phone was not synchronized")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatal("expected exactly one verified synthetic phone contact")
 	}
 }
 

@@ -162,53 +162,98 @@ def fixture():
     print("Created an unverified synthetic identity fixture.")
 
 
-def verify_fixture():
+def synthetic_fixture():
     info = json.loads(read_secret("zitadel-test-credentials.json"))
     uid = str(uuid.UUID(info["user_id"]))
     if not re.fullmatch(r"healthos-e2e-[a-f0-9]{32}@example\.invalid", info.get("email", "")):
         raise ProvisionError("refusing non-synthetic verification")
+    return info, "/v2/users/" + uid
+
+
+def wait_contact(user_path, kind, value, expected):
+    for _ in range(30):
+        try:
+            user = call("GET", user_path).get("user", {})
+        except ProviderHTTPError as exc:
+            if exc.status != 404:
+                raise
+            time.sleep(1)
+            continue
+        contact = user.get("human", {}).get(kind, {})
+        if contact.get(kind) == value and bool(contact.get("isVerified", False)) == expected:
+            return
+        time.sleep(1)
+    raise ProvisionError("synthetic " + kind + " verification state did not converge")
+
+
+def reject_code(path, value, statuses):
+    try:
+        call("POST", path, {"verificationCode": value})
+    except ProviderHTTPError as exc:
+        if exc.status in statuses:
+            return
+        raise
+    raise ProvisionError("provider accepted an invalid, expired or replayed verification code")
+
+
+def wrong_code(code):
+    return ("1" if code[0] == "0" else "0") + code[1:]
+
+
+def verify_fixture():
+    info, user_path = synthetic_fixture()
     code = info.get("email_code")
     if not isinstance(code, str) or not code or len(code) > 20:
         raise ProvisionError("missing synthetic verification code")
-    user_path = "/v2/users/" + uid
     verify_path = user_path + "/email/verify"
-
-    def wait_email(expected):
-        for _ in range(30):
-            try:
-                user = call("GET", user_path).get("user", {})
-            except ProviderHTTPError as exc:
-                if exc.status != 404:
-                    raise
-                time.sleep(1)
-                continue
-            email = user.get("human", {}).get("email", {})
-            if email.get("email") != info["email"]:
-                raise ProvisionError("unexpected synthetic identity email")
-            if bool(email.get("isVerified", False)) == expected:
-                return
-            time.sleep(1)
-        raise ProvisionError("synthetic email verification state did not converge")
-
-    def reject(value, statuses):
-        try:
-            call("POST", verify_path, {"verificationCode": value})
-        except ProviderHTTPError as exc:
-            if exc.status in statuses:
-                return
-            raise
-        raise ProvisionError("provider accepted an invalid or replayed verification code")
-
-    wait_email(False)
-    invalid = ("1" if code[0] == "0" else "0") + code[1:]
-    reject(invalid, (400,))
-    wait_email(False)
+    wait_contact(user_path, "email", info["email"], False)
+    reject_code(verify_path, wrong_code(code), (400,))
+    wait_contact(user_path, "email", info["email"], False)
     call("POST", verify_path, {"verificationCode": code})
-    wait_email(True)
-    reject(code, (400, 404, 412))
+    wait_contact(user_path, "email", info["email"], True)
+    reject_code(verify_path, code, (400, 404, 412))
     info.pop("email_code")
     write_secret("zitadel-test-credentials.json", json.dumps(info))
     print("Provider email verification passed: unverified, wrong code rejected, valid code accepted, replay rejected.")
+
+
+def verify_phone_fixture():
+    # Use reserved fictional NANP numbers only. Return-code mode is confined
+    # to the generated synthetic account; the runtime API cannot use it.
+    info, user_path = synthetic_fixture()
+    wait_contact(user_path, "email", info["email"], True)
+    first, second = "+12025550101", "+12025550102"
+    phone_path = user_path + "/phone"
+    verify_path = phone_path + "/verify"
+
+    def generated_code(path, payload):
+        code = call("POST", path, payload).get("verificationCode")
+        if not isinstance(code, str) or not code or len(code) > 20:
+            raise ProvisionError("provider did not return a synthetic phone code")
+        return code
+
+    code = generated_code(phone_path, {"phone": first, "returnCode": {}})
+    wait_contact(user_path, "phone", first, False)
+    reject_code(verify_path, wrong_code(code), (400,))
+    wait_contact(user_path, "phone", first, False)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # The disposable CI Compose override uses a 15-second lifetime.
+        time.sleep(16)
+        reject_code(verify_path, code, (400, 404, 412))
+        print("Provider expired phone code rejected.")
+    code = generated_code(phone_path + "/resend", {"returnCode": {}})
+    call("POST", verify_path, {"verificationCode": code})
+    wait_contact(user_path, "phone", first, True)
+    reject_code(verify_path, code, (400, 404, 412))
+    replacement_code = generated_code(phone_path, {"phone": second, "returnCode": {}})
+    wait_contact(user_path, "phone", second, False)
+    # An old code cannot verify the replacement. Account for the extremely
+    # unlikely random equality without treating the new valid code as invalid.
+    if code != replacement_code:
+        reject_code(verify_path, code, (400, 404, 412))
+    call("POST", verify_path, {"verificationCode": replacement_code})
+    wait_contact(user_path, "phone", second, True)
+    print("Provider phone verification passed: wrong code rejected, resend, valid code accepted, replay rejected and replacement verification reset.")
 
 
 def cleanup():
@@ -231,9 +276,9 @@ if __name__ == "__main__":
     try:
         if not SECRET.is_dir() or SECRET.is_symlink():
             raise ProvisionError("local secret directory unavailable")
-        commands = {"application": application, "fixture": fixture, "verify-fixture": verify_fixture, "cleanup": cleanup}
+        commands = {"application": application, "fixture": fixture, "verify-fixture": verify_fixture, "verify-phone-fixture": verify_phone_fixture, "cleanup": cleanup}
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
-            raise ProvisionError("expected application, fixture, verify-fixture, or cleanup")
+            raise ProvisionError("expected application, fixture, verify-fixture, verify-phone-fixture, or cleanup")
         commands[sys.argv[1]]()
     except (ProvisionError, OSError, KeyError, ValueError) as exc:
         # Never print raw HTTP responses, secret-bearing config or tracebacks.

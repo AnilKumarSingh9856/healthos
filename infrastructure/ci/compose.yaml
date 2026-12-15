@@ -4,6 +4,9 @@ services:
     networks: [database, ci_database_access]
     ports:
       - "127.0.0.1::5432"
+  zitadel:
+    environment:
+      ZITADEL_DEFAULTINSTANCE_SECRETGENERATORS_PHONEVERIFICATIONCODE_EXPIRY: "15s"
 networks:
   ci_database_access:
     driver: bridge
