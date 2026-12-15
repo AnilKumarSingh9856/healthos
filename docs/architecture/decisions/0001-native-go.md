@@ -1,5 +1,5 @@
 # ADR: Native Go HTTP and identity-provider selection
-Status: partially superseded by [0007-pragmatic-go-libraries.md](0007-pragmatic-go-libraries.md) for routing and logging. Identity-provider exclusion is superseded by [ADR 0008](0008-keycloak.md); no custom auth remains in effect.
+Status: partially superseded by [0007-pragmatic-go-libraries.md](0007-pragmatic-go-libraries.md) for routing and logging. Identity-provider exclusion is superseded by [ADR 0010](0010-zitadel.md); no custom auth remains in effect.
 
 Use net/http and ServeMux, standard-library middleware, context and slog. Chi and Keycloak are excluded from new implementation. Preserve modular monolith boundaries. Docker-first, PostgreSQL and Kafka remain the direction.
 

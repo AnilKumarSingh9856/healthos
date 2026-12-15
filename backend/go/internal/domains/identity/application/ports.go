@@ -11,6 +11,8 @@ import (
 type IdentityRepository interface {
 	ResolveOrCreate(context.Context, domain.UserIdentity, time.Time) (domain.User, domain.UserIdentity, error)
 	User(context.Context, uuid.UUID) (domain.User, error)
+	UpdateUserStatus(context.Context, domain.User, int64, time.Time) (domain.User, error)
+	RevokeIdentity(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 }
 
 type ProfileRepository interface {
@@ -20,9 +22,20 @@ type ProfileRepository interface {
 }
 
 type ProfilePatch struct {
-	DisplayName *string
-	GivenName   *string
-	FamilyName  *string
+	DisplayName     *string
+	GivenName       *string
+	MiddleName      NullableStringPatch
+	FamilyName      NullableStringPatch
+	PreferredName   NullableStringPatch
+	Locale          *string
+	Timezone        *string
+	ExpectedVersion *int64
+}
+
+// NullableStringPatch distinguishes omission from an explicit JSON null.
+type NullableStringPatch struct {
+	Set   bool
+	Value *string
 }
 
 type SessionRepository interface {

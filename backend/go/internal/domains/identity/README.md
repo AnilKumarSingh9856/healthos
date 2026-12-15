@@ -3,10 +3,10 @@
 **Status:** CORE-01 development implementation authorized; see [design](../../../../../docs/architecture/core-01-universal-identity.md).
 
 ## Responsibility
-Stable person identity and account lifecycle; integration with an approved identity solution.
+Stable person identity and account lifecycle; internal UUIDv4 and public user identifier; profile/contact data; integration with an approved identity solution.
 
 ## What belongs here
-Permanent internal IDs, issuer/subject mapping and personal sessions.
+Permanent internal UUIDs, public user ID, exact issuer/subject mapping, profiles, internal contact verification provenance and identity-bound personal sessions.
 
 ## Design pattern
 Pragmatic DDD and hexagonal architecture; domain/application/adapters are ownership boundaries, not separate runtimes.

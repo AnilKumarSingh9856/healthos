@@ -5,7 +5,7 @@ services:
       context: ./backend/go
     environment:
       HEALTHOS_CONTAINER: "1"
-      HEALTHOS_OIDC_ISSUER: http://localhost:18081/realms/healthos-dev
+      HEALTHOS_OIDC_ISSUER: http://localhost:18081
       HEALTHOS_OIDC_CLIENT_ID: healthos-api-dev
       HEALTHOS_OIDC_REDIRECT_URL: http://localhost:18080/api/v1/auth/callback
       HEALTHOS_OIDC_SESSION_HOURS: "12"
@@ -166,42 +166,110 @@ services:
       PGCONNECT_TIMEOUT: "5"
     entrypoint: ["bash", "/idp/provision.sh"]
     volumes:
-      - ./infrastructure/keycloak:/idp:ro
+      - ./infrastructure/zitadel:/idp:ro
       - ./infrastructure/postgres:/ops:ro
-    secrets: [db_admin, keycloak_db]
+    secrets: [db_admin, zitadel_db]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: [/tmp]
-  keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:v4.21.0
     profiles: [identity]
-    # Local bind-mounted secret files are readable only by the developer UID.
-    # The image uses group 0 for writable application directories.
-    user: "${HEALTHOS_UID:-65532}:0"
-    entrypoint: ["/bin/bash", "/idp/start-local.sh"]
+    user: "0"
+    command: ["start-from-init", "--config", "/run/secrets/zitadel_runtime", "--steps", "/run/secrets/zitadel_steps", "--masterkeyFile", "/run/secrets/zitadel_masterkey", "--tlsMode", "disabled"]
     environment:
-      KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/healthos_keycloak
-      KC_DB_USERNAME: keycloak_app
-      KC_BOOTSTRAP_ADMIN_USERNAME: healthos-local-admin
-      KC_HOSTNAME: http://localhost:18081
-      KC_HTTP_ENABLED: "true"
-      KC_HEALTH_ENABLED: "true"
-      KC_METRICS_ENABLED: "true"
-      KC_SERVER_ASYNC_BOOTSTRAP: "false"
-      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+      ZITADEL_PORT: "8080"
+      ZITADEL_EXTERNALDOMAIN: localhost
+      ZITADEL_EXTERNALPORT: "18081"
+      ZITADEL_EXTERNALSECURE: "false"
+      ZITADEL_TLS_ENABLED: "false"
+      ZITADEL_FIRSTINSTANCE_ORG_NAME: HealthOS Development
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: healthos-admin
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_FIRSTNAME: HealthOS
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME: Development Admin
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: admin@healthos.localhost
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "true"
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel/bootstrap/login-client.pat
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: HealthOS Login V2
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "true"
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:18081/ui/v2/login/
+      ZITADEL_OIDC_DEFAULTLOGINURLV2: http://localhost:18081/ui/v2/login/login?authRequest=
+      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: http://localhost:18081/ui/v2/login/logout?post_logout_redirect=
+      ZITADEL_LOGSTORE_ACCESS_STDOUT_ENABLED: "true"
     volumes:
-      - ./infrastructure/keycloak/start-local.sh:/idp/start-local.sh:ro
-      - ./infrastructure/keycloak/realms:/opt/keycloak/data/import:ro
-    secrets: [keycloak_db, keycloak_admin]
-    networks: [database, identity, identity_access]
-    ports:
-      - "127.0.0.1:18081:8080"
+      - zitadel_bootstrap:/zitadel/bootstrap
+    secrets: [zitadel_masterkey, zitadel_runtime, zitadel_steps]
+    networks: [database, identity]
+    depends_on:
+      postgres:
+        condition: service_healthy
     mem_limit: 1536m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/zitadel", "ready"]
+      interval: 10s
+      timeout: 30s
+      retries: 12
+      start_period: 30s
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     stop_grace_period: 45s
+  zitadel-login:
+    image: ghcr.io/zitadel/zitadel-login:v4.21.0
+    user: "0"
+    profiles: [identity]
+    environment:
+      ZITADEL_API_URL: http://zitadel:8080
+      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
+      ZITADEL_SERVICE_USER_TOKEN_FILE: /zitadel/bootstrap/login-client.pat
+      CUSTOM_REQUEST_HEADERS: Host:localhost:18081,X-Forwarded-Proto:http
+    volumes:
+      - zitadel_bootstrap:/zitadel/bootstrap:ro
+    secrets:
+      - source: zitadel_login_env
+        target: /.env-file/.env
+    networks: [identity, identity_access]
+    mem_limit: 512m
+    restart: unless-stopped
+    depends_on:
+      zitadel:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ui/v2/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  zitadel-proxy:
+    image: traefik:v3.7.7
+    profiles: [identity]
+    command: ["--entrypoints.web.address=:8080", "--providers.file.filename=/etc/traefik/dynamic.yaml", "--providers.file.watch=true", "--ping=true", "--ping.entrypoint=web", "--accesslog=false", "--log.level=INFO"]
+    volumes:
+      - ./infrastructure/zitadel/traefik-dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+    networks: [identity, identity_access]
+    ports:
+      - "127.0.0.1:18081:8080"
+    mem_limit: 128m
+    restart: unless-stopped
+    depends_on:
+      zitadel:
+        condition: service_healthy
+      zitadel-login:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/traefik", "healthcheck", "--ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
 networks:
   database:
     internal: true
@@ -214,6 +282,7 @@ networks:
 volumes:
   postgres_data:
   kafka_data:
+  zitadel_bootstrap:
 secrets:
   db_admin:
     file: ./.secrets/db_admin
@@ -225,7 +294,15 @@ secrets:
     file: ./.secrets/tenant_migrator
   tenant_app:
     file: ./.secrets/tenant_app
-  keycloak_db:
-    file: ./.secrets/keycloak_db
-  keycloak_admin:
-    file: ./.secrets/keycloak_admin
+  zitadel_db:
+    file: ./.secrets/zitadel_db
+  zitadel_admin:
+    file: ./.secrets/zitadel_admin
+  zitadel_masterkey:
+    file: ./.secrets/zitadel_masterkey
+  zitadel_runtime:
+    file: ./.secrets/zitadel_runtime.yaml
+  zitadel_steps:
+    file: ./.secrets/zitadel_steps.yaml
+  zitadel_login_env:
+    file: ./.secrets/zitadel-login.env

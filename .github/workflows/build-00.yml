@@ -37,7 +37,9 @@ jobs:
           python3 -m json.tool contracts/events/foundation-smoke.v1.schema.json >/dev/null
           python3 -m json.tool contracts/events/foundation-delivery.v1.schema.json >/dev/null
           make db-secrets
-          docker compose --profile events config -q
+          make idp-secrets
+          docker compose --profile events --profile identity config -q
+          docker compose build
       - name: Database and event integration
         run: |
           make db-verify
@@ -46,6 +48,7 @@ jobs:
           make kafka-verify
           make delivery-verify
           make dev
+          make idp-verify
           curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/healthz
           curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/readyz
       - name: Dependency lock gate

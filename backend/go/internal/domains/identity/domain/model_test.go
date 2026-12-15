@@ -5,17 +5,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
 )
 
-func TestIdentityUsesTrustedIssuerSubjectAndNeverEmail(t *testing.T) {
-	now := time.Now()
-	u := NewUser(now)
-	first, err := NewUserIdentity(u.ID, "https://id.example/realms/healthos", "subject-1", now)
+func testUser(t *testing.T, now time.Time) User {
+	t.Helper()
+	publicID, err := identifier.NewPublicID(identifier.UserPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := NewUserIdentity(u.ID, "https://id.example/realms/healthos", "subject-2", now)
+	u, err := NewUser(publicID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestIdentityUsesTrustedIssuerSubjectAndNeverEmail(t *testing.T) {
+	now := time.Now()
+	u := testUser(t, now)
+	first, err := NewUserIdentity(u.ID, "http://localhost:18081", "subject-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewUserIdentity(u.ID, "http://localhost:18081", "subject-2", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +51,7 @@ func TestIdentityRejectsUntrustedIssuerShapes(t *testing.T) {
 }
 
 func TestIdentityPreservesExactIssuerIdentifier(t *testing.T) {
-	issuer := "https://id.example/realms/healthos/"
+	issuer := "http://localhost:18081/"
 	identity, err := NewUserIdentity(uuid.New(), issuer, "synthetic-subject", time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +62,8 @@ func TestIdentityPreservesExactIssuerIdentifier(t *testing.T) {
 }
 
 func TestProfileLimitsCountUnicodeCharacters(t *testing.T) {
-	profile := UserProfile{UserID: uuid.New(), DisplayName: strings.Repeat("名", 120), GivenName: strings.Repeat("名", 80), FamilyName: strings.Repeat("名", 80), Email: strings.Repeat("名", 254)}
+	familyName := strings.Repeat("名", 100)
+	profile := UserProfile{UserID: uuid.New(), DisplayName: strings.Repeat("名", 200), GivenName: strings.Repeat("名", 100), FamilyName: &familyName, Email: strings.Repeat("名", 254), Locale: "en-IN", Timezone: "Asia/Kolkata"}
 	if err := profile.Validate(); err != nil {
 		t.Fatalf("profile at character limits was rejected: %v", err)
 	}
@@ -60,7 +75,7 @@ func TestProfileLimitsCountUnicodeCharacters(t *testing.T) {
 
 func TestSessionExpiryAndRevocation(t *testing.T) {
 	now := time.Now()
-	s := ApplicationSession{ID: uuid.New(), UserID: uuid.New(), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	s := ApplicationSession{ID: uuid.New(), UserID: uuid.New(), UserIdentityID: uuid.New(), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
 	if !s.ActiveAt(now) || s.ActiveAt(s.ExpiresAt) {
 		t.Fatal("unexpected expiry behavior")
 	}
@@ -68,5 +83,97 @@ func TestSessionExpiryAndRevocation(t *testing.T) {
 	s.RevokedAt = &revoked
 	if s.ActiveAt(now) {
 		t.Fatal("revoked session is active")
+	}
+}
+
+func TestAccountLifecycleAndAuthentication(t *testing.T) {
+	now := time.Now().UTC()
+	u := testUser(t, now)
+	if !u.CanAuthenticate() {
+		t.Fatal("new first-login account should be active")
+	}
+	if err := u.TransitionStatus(AccountSuspended, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if u.CanAuthenticate() || u.Version != 2 || u.StatusChangedAt != now.Add(time.Minute) {
+		t.Fatalf("suspension not applied: %+v", u)
+	}
+	if err := u.TransitionStatus(AccountActive, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !u.CanAuthenticate() {
+		t.Fatal("reactivated account should authenticate")
+	}
+	if err := u.TransitionStatus(AccountClosed, now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if u.CanAuthenticate() || u.ClosedAt == nil {
+		t.Fatal("closed account remained active")
+	}
+	if err := u.TransitionStatus(AccountActive, now.Add(4*time.Minute)); err == nil {
+		t.Fatal("closed account was reopened")
+	}
+	pending := u
+	pending.Status, pending.ClosedAt = AccountPending, nil
+	if pending.CanAuthenticate() {
+		t.Fatal("pending account authenticated")
+	}
+}
+
+func TestProfileSupportsInternationalAndSingleNames(t *testing.T) {
+	profile := UserProfile{UserID: uuid.New(), GivenName: "王小明", DisplayName: "王小明", Locale: "zh-Hant-TW", Timezone: "Asia/Taipei"}
+	if err := profile.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	profile.Locale = "not a locale"
+	if err := profile.Validate(); err == nil {
+		t.Fatal("invalid BCP 47 locale accepted")
+	}
+	profile.Locale, profile.Timezone = "en-IN", "Not/A_Timezone"
+	if err := profile.Validate(); err == nil {
+		t.Fatal("unknown IANA timezone accepted")
+	}
+	profile.Timezone = "Local"
+	if err := profile.Validate(); err == nil {
+		t.Fatal("host-local timezone accepted")
+	}
+}
+
+func TestContactNormalizationAndVerificationProvenance(t *testing.T) {
+	now := time.Now().UTC()
+	userID := uuid.New()
+	contact, err := NewUserContact(userID, ContactEmail, "  Person@Example.TEST ", nil, now)
+	if err != nil || contact.NormalizedValue != "Person@example.test" || contact.VerifiedAt != nil {
+		t.Fatalf("email contact=%+v err=%v", contact, err)
+	}
+	identity, err := NewUserIdentity(userID, "https://issuer.example", "subject", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.Email, identity.EmailVerified = "Person@example.test", true
+	if err := contact.VerifyFromIdentity(identity, now); err != nil {
+		t.Fatal(err)
+	}
+	if contact.VerifiedIdentityID == nil || *contact.VerifiedIdentityID != identity.ID {
+		t.Fatal("verification provenance missing")
+	}
+	if err := contact.ChangeValue("Other@example.test", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if contact.VerifiedAt != nil || contact.VerifiedIdentityID != nil {
+		t.Fatal("value change did not invalidate verification")
+	}
+	phone, err := NormalizeContact(ContactPhone, "+1 (415) 555-0100")
+	if err != nil || phone != "+14155550100" {
+		t.Fatalf("phone=%q err=%v", phone, err)
+	}
+	if _, err := NormalizeContact(ContactPhone, "4155550100"); err == nil {
+		t.Fatal("local phone accepted without country context")
+	}
+	foreign := identity
+	foreign.UserID = uuid.New()
+	foreign.Email = "Other@example.test"
+	if err := contact.VerifyFromIdentity(foreign, now); err == nil {
+		t.Fatal("foreign identity verified this contact")
 	}
 }

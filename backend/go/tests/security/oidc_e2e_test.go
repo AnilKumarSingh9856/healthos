@@ -20,14 +20,14 @@ import (
 	"golang.org/x/oauth2"
 )
 
-func TestKeycloakOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
+func TestZitadelOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
 	base := strings.TrimRight(os.Getenv("HEALTHOS_E2E_API_BASE"), "/")
 	issuer := os.Getenv("HEALTHOS_E2E_OIDC_ISSUER")
 	credentialFile := os.Getenv("HEALTHOS_E2E_IDENTITY_CREDENTIAL_FILE")
 	runtimeDSN := os.Getenv("HEALTHOS_TEST_CONTROL_DATABASE_URL")
 	cleanupDSN := os.Getenv("HEALTHOS_TEST_CONTROL_CLEANUP_DATABASE_URL")
 	if base == "" || issuer == "" || credentialFile == "" || runtimeDSN == "" || cleanupDSN == "" {
-		t.Skip("set the synthetic API, issuer, credentials, control_app, and control_migrator environments for Keycloak verification")
+		t.Skip("set the synthetic API, issuer, credentials, control_app, and control_migrator environments for ZITADEL verification")
 	}
 
 	var credentials struct {
@@ -76,30 +76,30 @@ func TestKeycloakOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
 	}
 	page, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	_ = resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(resp.Request.URL.Path, "/protocol/openid-connect/auth") {
-		t.Fatal("authorization flow did not reach the local Keycloak login page")
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(resp.Request.URL.Path, "/oauth/v2/authorize") {
+		t.Fatal("authorization flow did not reach the local ZITADEL login page")
 	}
 	clientID := resp.Request.URL.Query().Get("client_id")
 	form, err := loginForm(page)
 	if err != nil {
-		t.Fatal("parse local Keycloak login form")
+		t.Fatal("parse local ZITADEL login form")
 	}
 	form.values.Set("username", credentials.Username)
 	form.values.Set("password", credentials.Password)
 	loginRequest, err := http.NewRequest(http.MethodPost, form.action, strings.NewReader(form.values.Encode()))
 	if err != nil {
-		t.Fatal("prepare synthetic Keycloak login")
+		t.Fatal("prepare synthetic ZITADEL login")
 	}
 	loginRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err = client.Do(loginRequest)
 	if err != nil {
-		t.Fatal("submit synthetic Keycloak login")
+		t.Fatal("submit synthetic ZITADEL login")
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2<<20))
 	_ = resp.Body.Close()
 	callbackURL, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil || callbackURL.Host != api.Host || callbackURL.Path != "/api/v1/auth/callback" {
-		t.Fatal("Keycloak did not return to the registered local callback")
+		t.Fatal("ZITADEL did not return to the registered local callback")
 	}
 
 	var transactionCookie *http.Cookie
@@ -148,12 +148,12 @@ func TestKeycloakOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {
-		t.Fatal("Keycloak token response did not contain an ID token")
+		t.Fatal("ZITADEL token response did not contain an ID token")
 	}
 
 	verified, err := provider.Verifier(&oidc.Config{ClientID: clientID}).Verify(ctx, rawIDToken)
 	if err != nil {
-		t.Fatal("real Keycloak ID token failed issuer, audience, signature, or expiry verification")
+		t.Fatal("real ZITADEL ID token failed issuer, audience, signature, or expiry verification")
 	}
 	if verified.Issuer != issuer || verified.Nonce != nonce {
 		t.Fatal("verified ID token did not match the configured issuer and stored nonce")
@@ -217,13 +217,13 @@ func corruptJWTSignature(raw string) string {
 	return strings.Join(parts, ".")
 }
 
-func TestKeycloakCallbackRejectsNonceMismatch(t *testing.T) {
+func TestZitadelCallbackRejectsNonceMismatch(t *testing.T) {
 	base := strings.TrimRight(os.Getenv("HEALTHOS_E2E_API_BASE"), "/")
 	credentialFile := os.Getenv("HEALTHOS_E2E_IDENTITY_CREDENTIAL_FILE")
 	runtimeDSN := os.Getenv("HEALTHOS_TEST_CONTROL_DATABASE_URL")
 	cleanupDSN := os.Getenv("HEALTHOS_TEST_CONTROL_CLEANUP_DATABASE_URL")
 	if base == "" || credentialFile == "" || runtimeDSN == "" || cleanupDSN == "" {
-		t.Skip("set the synthetic API, credentials, control_app, and control_migrator environments for the Keycloak callback test")
+		t.Skip("set the synthetic API, credentials, control_app, and control_migrator environments for the ZITADEL callback test")
 	}
 	var credentials syntheticCredentials
 	data, err := os.ReadFile(credentialFile)
@@ -246,7 +246,7 @@ func TestKeycloakCallbackRejectsNonceMismatch(t *testing.T) {
 	}
 	resp, err := client.Get(callbackURL.String())
 	if err != nil {
-		t.Fatal("submit valid Keycloak callback with a mismatched stored nonce")
+		t.Fatal("submit valid ZITADEL callback with a mismatched stored nonce")
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
@@ -281,29 +281,29 @@ func beginSyntheticAuthorization(t *testing.T, base string, credentials syntheti
 	}
 	page, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	_ = resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(resp.Request.URL.Path, "/protocol/openid-connect/auth") {
-		t.Fatal("authorization flow did not reach the local Keycloak login page")
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(resp.Request.URL.Path, "/oauth/v2/authorize") {
+		t.Fatal("authorization flow did not reach the local ZITADEL login page")
 	}
 	form, err := loginForm(page)
 	if err != nil {
-		t.Fatal("parse local Keycloak login form")
+		t.Fatal("parse local ZITADEL login form")
 	}
 	form.values.Set("username", credentials.Username)
 	form.values.Set("password", credentials.Password)
 	loginRequest, err := http.NewRequest(http.MethodPost, form.action, strings.NewReader(form.values.Encode()))
 	if err != nil {
-		t.Fatal("prepare synthetic Keycloak login")
+		t.Fatal("prepare synthetic ZITADEL login")
 	}
 	loginRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err = client.Do(loginRequest)
 	if err != nil {
-		t.Fatal("submit synthetic Keycloak login")
+		t.Fatal("submit synthetic ZITADEL login")
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2<<20))
 	_ = resp.Body.Close()
 	callbackURL, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil || callbackURL.Host != api.Host || callbackURL.Path != "/api/v1/auth/callback" {
-		t.Fatal("Keycloak did not return to the registered local callback")
+		t.Fatal("ZITADEL did not return to the registered local callback")
 	}
 	for _, cookie := range jar.Cookies(callbackURL) {
 		if cookie.Name == "healthos_oidc_tx" {

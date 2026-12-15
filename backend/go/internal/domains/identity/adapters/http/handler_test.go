@@ -13,6 +13,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
 )
 
@@ -28,6 +29,10 @@ func (r *testRepo) ResolveOrCreate(context.Context, domain.UserIdentity, time.Ti
 	return r.user, domain.UserIdentity{}, nil
 }
 func (r *testRepo) User(context.Context, uuid.UUID) (domain.User, error) { return r.user, nil }
+func (r *testRepo) UpdateUserStatus(context.Context, domain.User, int64, time.Time) (domain.User, error) {
+	return r.user, nil
+}
+func (r *testRepo) RevokeIdentity(context.Context, uuid.UUID, uuid.UUID, time.Time) error { return nil }
 func (r *testRepo) Profile(context.Context, uuid.UUID) (domain.UserProfile, error) {
 	return r.profile, nil
 }
@@ -38,7 +43,7 @@ func (r *testRepo) UpdateProfile(_ context.Context, p domain.UserProfile) (domai
 	if r.profile.GivenName == "" {
 		r.profile.GivenName = p.GivenName
 	}
-	if r.profile.FamilyName == "" {
+	if r.profile.FamilyName == nil || *r.profile.FamilyName == "" {
 		r.profile.FamilyName = p.FamilyName
 	}
 	r.profile.UpdatedAt = p.UpdatedAt
@@ -48,16 +53,32 @@ func (r *testRepo) UpdateEditableProfile(_ context.Context, userID uuid.UUID, pa
 	if userID != r.profile.UserID {
 		return domain.UserProfile{}, application.ErrNotFound
 	}
+	if patch.ExpectedVersion != nil && *patch.ExpectedVersion != r.profile.Version {
+		return domain.UserProfile{}, apperror.ErrConflict
+	}
 	if patch.DisplayName != nil {
 		r.profile.DisplayName = *patch.DisplayName
 	}
 	if patch.GivenName != nil {
 		r.profile.GivenName = *patch.GivenName
 	}
-	if patch.FamilyName != nil {
-		r.profile.FamilyName = *patch.FamilyName
+	if patch.FamilyName.Set {
+		r.profile.FamilyName = patch.FamilyName.Value
+	}
+	if patch.MiddleName.Set {
+		r.profile.MiddleName = patch.MiddleName.Value
+	}
+	if patch.PreferredName.Set {
+		r.profile.PreferredName = patch.PreferredName.Value
+	}
+	if patch.Locale != nil {
+		r.profile.Locale = *patch.Locale
+	}
+	if patch.Timezone != nil {
+		r.profile.Timezone = *patch.Timezone
 	}
 	r.profile.UpdatedAt = updatedAt
+	r.profile.Version++
 	return r.profile, nil
 }
 func (r *testRepo) CreateSession(_ context.Context, s domain.ApplicationSession, d [32]byte) error {
@@ -111,7 +132,12 @@ func (testOIDC) Complete(context.Context, string, string, string) (application.V
 func testHandler(t *testing.T) (*Handler, *testRepo, string) {
 	t.Helper()
 	now := time.Now().UTC()
-	r := &testRepo{user: domain.User{ID: uuid.New(), Status: domain.AccountActive, CreatedAt: now, UpdatedAt: now}, profile: domain.UserProfile{UserID: uuid.New(), DisplayName: "Synthetic User", GivenName: "Synthetic", FamilyName: "Person", Email: "synthetic@example.test"}, session: domain.ApplicationSession{ID: uuid.New(), UserID: uuid.New(), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}
+	publicID, err := identifier.NewPublicID(identifier.UserPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	familyName := "Person"
+	r := &testRepo{user: domain.User{ID: uuid.New(), PublicID: publicID, Status: domain.AccountActive, CreatedAt: now, UpdatedAt: now, Version: 1}, profile: domain.UserProfile{UserID: uuid.New(), DisplayName: "Synthetic User", GivenName: "Synthetic", FamilyName: &familyName, Email: "synthetic@example.test", Locale: "en", Timezone: "UTC", CreatedAt: now, UpdatedAt: now, Version: 1}, session: domain.ApplicationSession{ID: uuid.New(), UserID: uuid.New(), UserIdentityID: uuid.New(), CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}}
 	r.profile.UserID, r.session.UserID = r.user.ID, r.user.ID
 	token := strings.Repeat("s", 43)
 	r.digest = sha256.Sum256([]byte(token))
@@ -164,7 +190,7 @@ func TestPersonalProfileAndStrictPatch(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
 	w := httptest.NewRecorder()
 	routes.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Synthetic User") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Synthetic User") || !strings.Contains(w.Body.String(), repo.user.PublicID) {
 		t.Fatalf("profile response: %d %s", w.Code, w.Body.String())
 	}
 	if !strings.Contains(w.Body.String(), `"success":true`) || !strings.Contains(w.Body.String(), `"data":`) {
@@ -193,7 +219,7 @@ func TestPersonalProfileAndStrictPatch(t *testing.T) {
 	patch.Header.Set("Origin", "http://localhost:18080")
 	w = httptest.NewRecorder()
 	routes.ServeHTTP(w, patch)
-	if w.Code != http.StatusOK || repo.profile.DisplayName != "Updated" || repo.profile.GivenName != "Synthetic" || repo.profile.FamilyName != "Person" || repo.profile.Email != "synthetic@example.test" {
+	if w.Code != http.StatusOK || repo.profile.DisplayName != "Updated" || repo.profile.GivenName != "Synthetic" || repo.profile.FamilyName == nil || *repo.profile.FamilyName != "Person" || repo.profile.Email != "synthetic@example.test" {
 		t.Fatalf("partial patch changed omitted or provider-owned fields: %d %#v %s", w.Code, repo.profile, w.Body.String())
 	}
 
@@ -205,6 +231,38 @@ func TestPersonalProfileAndStrictPatch(t *testing.T) {
 	if w.Code != http.StatusOK || repo.profile.GivenName != "" || repo.profile.DisplayName != "Updated" {
 		t.Fatalf("explicit empty field did not clear only the requested value: %d %#v %s", w.Code, repo.profile, w.Body.String())
 	}
+	setNullable := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"middle_name":"Middle","preferred_name":"Preferred","version":3}`))
+	setNullable.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	setNullable.Header.Set("Origin", "http://localhost:18080")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, setNullable)
+	if w.Code != http.StatusOK || repo.profile.MiddleName == nil || repo.profile.PreferredName == nil || repo.profile.Version != 4 {
+		t.Fatalf("nullable profile fields not set with optimistic version: %d %#v %s", w.Code, repo.profile, w.Body.String())
+	}
+	clearFamily := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"family_name":null,"version":4}`))
+	clearFamily.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	clearFamily.Header.Set("Origin", "http://localhost:18080")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, clearFamily)
+	if w.Code != http.StatusOK || repo.profile.FamilyName != nil || repo.profile.Version != 5 {
+		t.Fatalf("nullable family name not cleared with optimistic version: %d %#v %s", w.Code, repo.profile, w.Body.String())
+	}
+	clearNullable := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"middle_name":null,"version":5}`))
+	clearNullable.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	clearNullable.Header.Set("Origin", "http://localhost:18080")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, clearNullable)
+	if w.Code != http.StatusOK || repo.profile.MiddleName != nil || repo.profile.PreferredName == nil {
+		t.Fatalf("explicit null did not clear only the requested field: %d %#v %s", w.Code, repo.profile, w.Body.String())
+	}
+	stale := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"display_name":"stale","version":4}`))
+	stale.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	stale.Header.Set("Origin", "http://localhost:18080")
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, stale)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale profile version returned %d: %s", w.Code, w.Body.String())
+	}
 }
 
 func TestProfileValidationAndMalformedJSONUseErrorEnvelope(t *testing.T) {
@@ -215,7 +273,7 @@ func TestProfileValidationAndMalformedJSONUseErrorEnvelope(t *testing.T) {
 		body string
 		code string
 	}{
-		{name: "invalid field", body: `{"display_name":"` + strings.Repeat("x", 121) + `"}`, code: "invalid_request"},
+		{name: "invalid field", body: `{"display_name":"` + strings.Repeat("x", 201) + `"}`, code: "invalid_request"},
 		{name: "malformed JSON", body: `{"display_name":`, code: "invalid_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

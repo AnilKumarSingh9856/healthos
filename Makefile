@@ -1,7 +1,7 @@
 # Local only: run nonroot application containers as the secret file owner.
 export HEALTHOS_UID := $(shell id -u)
 export HEALTHOS_GID := $(shell id -g)
-.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify idp-secrets idp-up idp-verify idp-status idp-stop
+.PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify idp-secrets idp-up idp-verify idp-status idp-stop identity-verify
 check:
 	cd backend/go && test -z "$$(gofmt -l cmd internal)"
 	cd backend/go && go vet ./...
@@ -52,13 +52,12 @@ delivery-verify: db-init kafka-up
 idp-secrets: db-secrets
 	bash scripts/idp-secrets.sh
 idp-up: db-up idp-secrets
-	docker compose run --rm --no-deps db-provision
-	docker compose --profile identity run --rm --no-deps idp-provision
-	docker compose --profile identity up -d --no-deps keycloak
-	bash scripts/idp-verify.sh
+	bash scripts/idp-up.sh
 idp-verify:
 	bash scripts/idp-verify.sh
+identity-verify: db-init idp-up
+	cd backend/go && HEALTHOS_E2E_OIDC_ISSUER=http://localhost:18081 go test ./tests/security -run 'TestZitadelOIDCTokenVerifierRejectsInvalidTokens|TestZitadelCallbackRejectsNonceMismatch' -count=1
 idp-status:
-	docker compose --profile identity ps keycloak
+	docker compose --profile identity ps zitadel zitadel-login zitadel-proxy
 idp-stop:
-	docker compose --profile identity stop keycloak
+	docker compose --profile identity stop zitadel-proxy zitadel-login zitadel

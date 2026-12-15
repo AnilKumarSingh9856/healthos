@@ -1,11 +1,15 @@
 @baseUrl = http://localhost:18080
 
-# Starts the interactive Keycloak Authorization Code + PKCE flow.
+# Starts the interactive ZITADEL Authorization Code + PKCE flow.
 GET {{baseUrl}}/api/v1/auth/login?return_to=%2F
 
 ###
 # Expected: 401 with the standard unauthenticated error envelope.
 GET {{baseUrl}}/api/v1/me
+
+###
+# Authenticated GET /me retains the internal UUID for compatibility and adds public_id.
+# Profile PATCH accepts nullable middle_name/preferred_name; send version to reject stale writes.
 
 ###
 # Expected: 401 with no response body, as required for HEAD.

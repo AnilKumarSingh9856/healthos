@@ -6,7 +6,7 @@
 Local and eventually approved deployment configuration.
 
 ## What belongs here
-PostgreSQL, Kafka and reserved deployment/provider support.
+PostgreSQL, Kafka and approved identity-provider deployment support. ZITADEL replaces the historical Keycloak path under ADR 0010.
 
 ## Design pattern
 Infrastructure as code and reproducible environments.

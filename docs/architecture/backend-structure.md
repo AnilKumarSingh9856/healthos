@@ -91,7 +91,11 @@ No existing code moves in this documentation-only increment. This prevents impor
 - Commit backend-dev, verify and promote via PR to staging; main only for approved live release.
 
 ## Identity provider
-Keycloak is approved by ADR 0008. Development infrastructure is in [infrastructure/keycloak](../../infrastructure/keycloak/README.md). The Go adapter remains reserved until CORE-01 is approved. Keycloak does not own healthcare authorization.
+ZITADEL is approved by ADR 0010. Development infrastructure is in [infrastructure/zitadel](../../infrastructure/zitadel/README.md). The Go adapter remains provider-independent and uses reviewed OIDC libraries. ZITADEL does not own HealthOS tenancy or healthcare authorization.
+
+## Identifiers
+
+Follow [ADR 0011](decisions/0011-identifiers.md): UUIDv4 internal IDs, immutable public IDs only for externally addressable resources, and separate human-readable business references. Reusable generation and parsing live in the focused [shared identifier package](../../backend/go/internal/shared/identifier/README.md); identity-specific models remain in CORE-01.
 
 ## Cost-conscious infrastructure and notifications
-[ADR 0009](decisions/0009-cost-conscious-infrastructure.md) establishes the dependency and cost policy. Reuse the approved Go API/worker, PostgreSQL, Kafka and Keycloak baseline. Keep notification orchestration in [communication](../../backend/go/internal/domains/communication/README.md), with provider connections owned by [integration](../../backend/go/internal/domains/integration/README.md) and technical delivery adapters in platform. Prefer tenant-owned provider accounts where eligible, and explicit metering/budget controls for HealthOS-managed delivery. No new runtime or paid provider without documented justification and approval. Reserved directories do not authorize infrastructure deployments.
+[ADR 0009](decisions/0009-cost-conscious-infrastructure.md) establishes the dependency and cost policy. Reuse the approved Go API/worker, PostgreSQL, Kafka and ZITADEL baseline. Keep notification orchestration in [communication](../../backend/go/internal/domains/communication/README.md), with provider connections owned by [integration](../../backend/go/internal/domains/integration/README.md) and technical delivery adapters in platform. Prefer tenant-owned provider accounts where eligible, and explicit metering/budget controls for HealthOS-managed delivery. No new runtime or paid provider without documented justification and approval. Reserved directories do not authorize infrastructure deployments.

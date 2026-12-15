@@ -6,7 +6,7 @@
 Coordinate approved universal identity use cases.
 
 ## What belongs here
-Use cases, narrowly defined ports, input/output types and tests. Prefer use-case-specific names over a giant service.
+Use cases for sign-in, identity-bound sessions, own-profile updates, optimistic concurrency and internal lifecycle/revocation operations; narrowly defined ports and tests. Do not expose lifecycle operations through HTTP until an authorization module is approved.
 
 ## Design pattern
 Application service, dependency inversion and explicit transaction boundaries.

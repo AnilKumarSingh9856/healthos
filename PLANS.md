@@ -10,11 +10,12 @@ This file tracks public-safe engineering increments. Private requirements remain
 
 ## Build 01 — CORE-01 Universal Identity
 
-- Status: development implementation in progress under explicit owner authorization.
-- Scope: stable internal user UUIDs; trusted issuer/subject mappings; personal profile and account state; secure server-side sessions; Keycloak OIDC Authorization Code with PKCE; own-profile and session APIs.
+- Status: development implementation in progress; ZITADEL provider cutover and additive CORE-01 identifier/profile/contact migration are under review. Live startup and OIDC application provisioning remain unverified.
+- Scope: permanent UUIDv4 internal IDs and public resource IDs per ADR 0011; trusted issuer/subject mappings; personal profile, contacts and account lifecycle; identity-bound server-side sessions; ZITADEL OIDC Authorization Code with PKCE; own-profile and session APIs.
 - Exclusions: credentials/password storage, custom authentication or cryptography, tenant membership, clinical records, unrestricted administration, frontend, and production deployment.
 - Design, contracts, schema, implementation, synthetic integration/security evidence and unresolved risks are recorded in the CORE-01 design and Build 01 engineering note.
 - Reconcile behavior with the approved private functional requirements before marking the slice complete. Do not publish those requirements.
+- Apply and verify migration `0005_identity_identifiers` only after the local control database is backed up; preserve existing UUIDs, contact provenance and safe session mappings. Do not start CORE-02 until CORE-01 review and applicable verification are complete.
 
 ## Promotion and release
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-issuer=http://localhost:18081/realms/healthos-dev
+issuer=http://localhost:18081
 command -v curl >/dev/null
 command -v python3 >/dev/null
 # Do not print response contents or credentials. Only public discovery/JWKS.
 python3 - "$issuer" <<'PY'
 import json, sys, time, urllib.request
 issuer = sys.argv[1]
-expected_jwks = issuer + "/protocol/openid-connect/certs"
+expected_jwks = issuer + "/oauth/v2/keys"
 # Local endpoint only; disable environment proxies and redirects.
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -25,10 +25,14 @@ for attempt in range(60):
         jwks = get(expected_jwks)
         if not any(k.get("kid") and k.get("kty") for k in jwks.get("keys", [])):
             raise ValueError("missing public signing keys")
-        print("Development realm discovery, exact issuer and JWKS verified.")
+        for path in ("/ui/console", "/ui/v2/login/ready"):
+            with opener.open(issuer + path, timeout=3) as response:
+                if response.status != 200:
+                    raise ValueError("identity UI did not respond")
+        print("ZITADEL discovery issuer, JWKS, console and Login V2 health verified.")
         break
     except Exception:
         if attempt == 59:
-            sys.exit("Keycloak discovery/JWKS check failed; inspect local logs privately.")
+            sys.exit("ZITADEL discovery/JWKS check failed; inspect local logs privately.")
         time.sleep(3)
 PY

@@ -1,10 +1,12 @@
 # Build 01 — CORE-01 Universal Identity
 
+**Evidence note:** This page records the earlier Keycloak implementation snapshot from 2026-12-13. It is retained as history; its Keycloak-specific configuration and test results do not verify the current ZITADEL cutover or ADR 0011 migration.
+
 **Status:** Development implementation in progress. Owner authorized the listed scope on 2026-12-13. Build 00 production-readiness/release gates remain open.
 
 ## Design and scope
 
-The approved development baseline and assumptions are documented in [CORE-01 Universal Identity](../architecture/core-01-universal-identity.md). The implementation uses immutable internal UUIDs and unique trusted issuer/subject mapping, keeps verified email as a profile attribute, delegates authentication to Keycloak, and stores only digested opaque application session identifiers. It excludes tenant membership, clinical records, patient/professional profiles, credentials, custom authentication/cryptography and administrative APIs.
+At the time of this snapshot, the implementation used immutable internal UUIDs and unique trusted issuer/subject mapping, kept verified email as a profile attribute, delegated authentication to Keycloak, and stored digested opaque application session identifiers. The current decision replaces Keycloak with ZITADEL and adds public user IDs, expanded profile/contact models, and identity-bound sessions; see the current design and ADRs 0010/0011.
 
 ## Implementation inventory
 

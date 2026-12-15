@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -186,13 +187,67 @@ func (h *Handler) sameOrigin(next http.Handler) http.Handler {
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	p := currentPrincipal(r)
-	h.writeSuccess(w, r, http.StatusOK, "Account loaded.", map[string]any{"id": p.user.ID, "status": p.user.Status, "profile": profileResponse(p.profile)})
+	h.writeSuccess(w, r, http.StatusOK, "Account loaded.", meDataResponse{ID: p.user.ID, PublicID: p.user.PublicID, Status: p.user.Status, Version: p.user.Version, Profile: profileDTO(p.profile)})
+}
+
+type meDataResponse struct {
+	ID       uuid.UUID            `json:"id"`
+	PublicID string               `json:"public_id"`
+	Status   domain.AccountStatus `json:"status"`
+	Version  int64                `json:"version"`
+	Profile  profileResponseDTO   `json:"profile"`
+}
+
+type profileResponseDTO struct {
+	DisplayName   string    `json:"display_name"`
+	GivenName     string    `json:"given_name"`
+	MiddleName    *string   `json:"middle_name"`
+	FamilyName    *string   `json:"family_name"`
+	PreferredName *string   `json:"preferred_name"`
+	Locale        string    `json:"locale"`
+	Timezone      string    `json:"timezone"`
+	Email         string    `json:"email"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	Version       int64     `json:"version"`
+}
+
+type sessionResponse struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Current   bool      `json:"current"`
+	UserAgent string    `json:"user_agent"`
 }
 
 type updateProfileRequest struct {
-	DisplayName *string `json:"display_name" validate:"omitempty,max=120"`
-	GivenName   *string `json:"given_name" validate:"omitempty,max=80"`
-	FamilyName  *string `json:"family_name" validate:"omitempty,max=80"`
+	DisplayName   *string              `json:"display_name" validate:"omitempty,max=200"`
+	GivenName     *string              `json:"given_name" validate:"omitempty,max=100"`
+	MiddleName    nullableProfileField `json:"middle_name"`
+	FamilyName    nullableProfileField `json:"family_name"`
+	PreferredName nullableProfileField `json:"preferred_name"`
+	Locale        *string              `json:"locale" validate:"omitempty,max=64"`
+	Timezone      *string              `json:"timezone" validate:"omitempty,max=128"`
+	Version       *int64               `json:"version" validate:"omitempty,gt=0"`
+}
+
+type nullableProfileField struct {
+	Set   bool
+	Value *string
+}
+
+func (field *nullableProfileField) UnmarshalJSON(data []byte) error {
+	field.Set = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		field.Value = nil
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	field.Value = &value
+	return nil
 }
 
 func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
@@ -211,15 +266,20 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	profile, err := h.service.UpdateProfile(r.Context(), currentPrincipal(r).user.ID, application.ProfilePatch{
-		DisplayName: req.DisplayName,
-		GivenName:   req.GivenName,
-		FamilyName:  req.FamilyName,
+		DisplayName:     req.DisplayName,
+		GivenName:       req.GivenName,
+		MiddleName:      application.NullableStringPatch{Set: req.MiddleName.Set, Value: req.MiddleName.Value},
+		FamilyName:      application.NullableStringPatch{Set: req.FamilyName.Set, Value: req.FamilyName.Value},
+		PreferredName:   application.NullableStringPatch{Set: req.PreferredName.Set, Value: req.PreferredName.Value},
+		Locale:          req.Locale,
+		Timezone:        req.Timezone,
+		ExpectedVersion: req.Version,
 	})
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
-	h.writeSuccess(w, r, http.StatusOK, "Profile updated.", profileResponse(profile))
+	h.writeSuccess(w, r, http.StatusOK, "Profile updated.", profileDTO(profile))
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
@@ -239,11 +299,13 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	result := make([]map[string]any, 0, len(items))
+	result := make([]sessionResponse, 0, len(items))
 	for _, s := range items {
-		result = append(result, map[string]any{"id": s.ID, "created_at": s.CreatedAt, "expires_at": s.ExpiresAt, "current": s.ID == currentPrincipal(r).session.ID, "user_agent": s.UserAgent})
+		result = append(result, sessionResponse{ID: s.ID, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, Current: s.ID == currentPrincipal(r).session.ID, UserAgent: s.UserAgent})
 	}
-	h.writeSuccess(w, r, http.StatusOK, "Sessions loaded.", map[string]any{"sessions": result})
+	h.writeSuccess(w, r, http.StatusOK, "Sessions loaded.", struct {
+		Sessions []sessionResponse `json:"sessions"`
+	}{Sessions: result})
 }
 
 func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
@@ -289,8 +351,8 @@ func currentPrincipal(r *http.Request) principal {
 	return r.Context().Value(principalKey{}).(principal)
 }
 
-func profileResponse(p domain.UserProfile) map[string]any {
-	return map[string]any{"display_name": p.DisplayName, "given_name": p.GivenName, "family_name": p.FamilyName, "email": p.Email, "updated_at": p.UpdatedAt}
+func profileDTO(p domain.UserProfile) profileResponseDTO {
+	return profileResponseDTO{DisplayName: p.DisplayName, GivenName: p.GivenName, MiddleName: p.MiddleName, FamilyName: p.FamilyName, PreferredName: p.PreferredName, Locale: p.Locale, Timezone: p.Timezone, Email: p.Email, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, out any) error {

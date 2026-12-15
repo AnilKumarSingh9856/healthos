@@ -6,13 +6,13 @@
 Integrate the reviewed identity solution.
 
 ## What belongs here
-Provider implementation, verifier adapter and tests; Keycloak selected by ADR 0008.
+Provider implementation, verifier adapter and tests; ZITADEL selected by ADR 0010.
 
 ## Design pattern
 Adapter to established protocols and maintained libraries.
 
 ## Boundary rules
-Keycloak via reviewed OIDC libraries; no custom cryptography or OAuth/OIDC protocol implementation. Map invalid callbacks and provider/network failures to safe typed application errors at this boundary; log only sanitized stages with request correlation. Build 00 production and release gates remain open.
+ZITADEL via reviewed OIDC libraries; no custom cryptography or OAuth/OIDC protocol implementation. Map invalid callbacks and provider/network failures to safe typed application errors at this boundary; log only sanitized stages with request correlation. Build 00 production and release gates remain open.
 
 ## Completion evidence
 Issuer/audience/signature/expiry, revocation, recovery and threat-model tests.

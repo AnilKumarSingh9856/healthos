@@ -6,7 +6,7 @@
 Record alternatives, context, decision, consequences and verification.
 
 ## What belongs here
-Existing ADRs and future numbered records.
+Existing ADRs and future numbered records. ADR 0010 supersedes ADR 0008 for the active identity provider. ADR 0011 sets the permanent internal/public identifier policy.
 
 ## Design pattern
 ADR with explicit status.

@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/adapters/postgres"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -210,12 +212,12 @@ func TestPostgresSessionRevocationRaceDoesNotAllowLaterReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, _, err := repo.ResolveOrCreate(ctx, candidate, now)
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now)
 	if err != nil {
 		t.Fatal("create synthetic session owner")
 	}
 	cleanupSyntheticUser(t, cleanupPool, user.ID)
-	session := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	session := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, UserIdentityID: identity.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
 	digest := sha256.Sum256([]byte("synthetic-session-" + uuid.NewString()))
 	if err := repo.CreateSession(ctx, session, digest); err != nil {
 		t.Fatal("create synthetic application session")
@@ -240,6 +242,149 @@ func TestPostgresSessionRevocationRaceDoesNotAllowLaterReads(t *testing.T) {
 	}
 	if _, err := repo.SessionByDigest(ctx, digest, now.Add(2*time.Second)); !errors.Is(err, postgres.ErrNotFound) {
 		t.Fatalf("revoked session remained readable: %v", err)
+	}
+}
+
+func TestPostgresPublicIDContactAndProfileConcurrency(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	now := time.Now().UTC()
+	candidate, err := domain.NewUserIdentity(uuid.New(), "https://public-id.synthetic.invalid/"+uuid.NewString(), "subject-"+uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate.Email, candidate.EmailVerified = "Synthetic.User@Example.TEST", true
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now)
+	if err != nil {
+		t.Fatal("create synthetic public-ID user")
+	}
+	cleanupSyntheticUser(t, cleanupPool, user.ID)
+	if err := identifier.ValidatePublicID(user.PublicID, identifier.UserPrefix); err != nil {
+		t.Fatalf("database user public id %q: %v", user.PublicID, err)
+	}
+	var normalized string
+	var verifiedIdentity uuid.UUID
+	if err := p.QueryRow(ctx, `SELECT normalized_value,verified_identity_id FROM healthos.user_contacts WHERE user_id=$1 AND type='email' AND revoked_at IS NULL`, user.ID).Scan(&normalized, &verifiedIdentity); err != nil || normalized != "Synthetic.User@example.test" || verifiedIdentity != identity.ID {
+		t.Fatalf("verified contact migration/upsert did not preserve provenance: %q %s %v", normalized, verifiedIdentity, err)
+	}
+
+	profile, err := repo.Profile(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "Updated Synthetic Name"
+	updated, err := repo.UpdateEditableProfile(ctx, user.ID, application.ProfilePatch{DisplayName: &name, ExpectedVersion: &profile.Version}, now.Add(time.Minute))
+	if err != nil || updated.Version != profile.Version+1 || updated.DisplayName != name {
+		t.Fatalf("profile update: %+v %v", updated, err)
+	}
+	clearedFamily, err := repo.UpdateEditableProfile(ctx, user.ID, application.ProfilePatch{FamilyName: application.NullableStringPatch{Set: true}, ExpectedVersion: &updated.Version}, now.Add(90*time.Second))
+	if err != nil || clearedFamily.FamilyName != nil || clearedFamily.Version != updated.Version+1 {
+		t.Fatalf("nullable family name clear: %+v %v", clearedFamily, err)
+	}
+	if _, err := repo.UpdateEditableProfile(ctx, user.ID, application.ProfilePatch{ExpectedVersion: &profile.Version}, now.Add(2*time.Minute)); !errors.Is(err, apperror.ErrConflict) {
+		t.Fatalf("stale profile version was not rejected: %v", err)
+	}
+	if _, err := cleanupPool.Exec(ctx, `UPDATE healthos.users SET public_id=$2 WHERE id=$1`, user.ID, "usr-0000000000000000"); err == nil {
+		t.Fatal("database permitted mutation of an immutable public identifier")
+	}
+	if _, err := cleanupPool.Exec(ctx, `INSERT INTO healthos.users(id,public_id,status,status_changed_at,created_at,updated_at) VALUES($1,$2,'active',now(),now(),now())`, uuid.New(), user.PublicID); err == nil {
+		t.Fatal("database accepted a duplicate user public identifier")
+	}
+
+	secondCandidate, err := domain.NewUserIdentity(uuid.New(), "https://public-id-2.synthetic.invalid/"+uuid.NewString(), "subject-"+uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondUser, _, err := repo.ResolveOrCreate(ctx, secondCandidate, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupSyntheticUser(t, cleanupPool, secondUser.ID)
+	if _, err := cleanupPool.Exec(ctx, `INSERT INTO healthos.user_contacts(id,user_id,type,value,normalized_value,verified_at,verified_identity_id) VALUES($1,$2,'email','other@example.test','other@example.test',now(),$3)`, uuid.New(), secondUser.ID, identity.ID); err == nil {
+		t.Fatal("database allowed contact verification by another user's identity")
+	}
+	if _, err := cleanupPool.Exec(ctx, `INSERT INTO healthos.user_contacts(id,user_id,type,value,normalized_value,is_primary) VALUES($1,$2,'email','Synthetic.User@EXAMPLE.test','Synthetic.User@example.test',false)`, uuid.New(), user.ID); err == nil {
+		t.Fatal("database accepted a duplicate active normalized contact for one user")
+	}
+	if _, err := cleanupPool.Exec(ctx, `INSERT INTO healthos.user_contacts(id,user_id,type,value,normalized_value,is_primary) VALUES($1,$2,'email','alternate@example.test','alternate@example.test',true)`, uuid.New(), user.ID); err == nil {
+		t.Fatal("database accepted two active primary emails for one user")
+	}
+	var contactID uuid.UUID
+	if err := cleanupPool.QueryRow(ctx, `SELECT id FROM healthos.user_contacts WHERE user_id=$1 AND verified_identity_id=$2`, user.ID, identity.ID).Scan(&contactID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanupPool.Exec(ctx, `UPDATE healthos.user_contacts SET value='Person2@example.test',normalized_value='Person2@example.test' WHERE id=$1`, contactID); err != nil {
+		t.Fatal(err)
+	}
+	var verifiedAt *time.Time
+	var provenance *uuid.UUID
+	if err := cleanupPool.QueryRow(ctx, `SELECT verified_at,verified_identity_id FROM healthos.user_contacts WHERE id=$1`, contactID).Scan(&verifiedAt, &provenance); err != nil || verifiedAt != nil || provenance != nil {
+		t.Fatalf("contact value change retained verification: %v %v %v", verifiedAt, provenance, err)
+	}
+}
+
+func TestPostgresAccountLifecycleTransitionRevokesSessions(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	now := time.Now().UTC()
+	candidate, err := domain.NewUserIdentity(uuid.New(), "https://account-state.synthetic.invalid/"+uuid.NewString(), "subject-"+uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupSyntheticUser(t, cleanupPool, user.ID)
+	digest := sha256.Sum256([]byte("synthetic-account-state-" + uuid.NewString()))
+	session := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, UserIdentityID: identity.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
+	if err := repo.CreateSession(ctx, session, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := user.TransitionStatus(domain.AccountSuspended, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := repo.UpdateUserStatus(ctx, user, 1, user.StatusChangedAt)
+	if err != nil || updated.Status != domain.AccountSuspended || updated.Version != 2 {
+		t.Fatalf("suspend account: %+v %v", updated, err)
+	}
+	if _, err := repo.SessionByDigest(ctx, digest, now.Add(2*time.Minute)); !errors.Is(err, postgres.ErrNotFound) {
+		t.Fatalf("suspended account session remained valid: %v", err)
+	}
+}
+
+func TestPostgresAccountAndIdentityRevocationInvalidateSessions(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	now := time.Now().UTC()
+	candidate, err := domain.NewUserIdentity(uuid.New(), "https://revocation.synthetic.invalid/"+uuid.NewString(), "subject-"+uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupSyntheticUser(t, cleanupPool, user.ID)
+	digest := sha256.Sum256([]byte("synthetic-revocation-" + uuid.NewString()))
+	session := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, UserIdentityID: identity.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
+	if err := repo.CreateSession(ctx, session, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RevokeIdentity(ctx, user.ID, identity.ID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SessionByDigest(ctx, digest, now.Add(2*time.Minute)); !errors.Is(err, postgres.ErrNotFound) {
+		t.Fatalf("revoked identity session remained valid: %v", err)
+	}
+	if _, _, err := repo.ResolveOrCreate(ctx, candidate, now.Add(3*time.Minute)); !errors.Is(err, domain.ErrRevokedIdentity) {
+		t.Fatalf("revoked issuer/subject mapping was reactivated: %v", err)
 	}
 }
 
@@ -337,6 +482,7 @@ func cleanupSyntheticUser(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) {
 		defer cancel()
 		for _, query := range []string{
 			`DELETE FROM healthos.application_sessions WHERE user_id=$1`,
+			`DELETE FROM healthos.user_contacts WHERE user_id=$1`,
 			`DELETE FROM healthos.user_profiles WHERE user_id=$1`,
 			`DELETE FROM healthos.user_identities WHERE user_id=$1`,
 			`DELETE FROM healthos.users WHERE id=$1`,

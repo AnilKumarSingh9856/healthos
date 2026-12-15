@@ -75,7 +75,7 @@ func main() {
 			if cfg.Environment == "development" {
 				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 					if address == "localhost:18081" {
-						address = "keycloak:8080"
+						address = "zitadel-proxy:8080"
 					}
 					return (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
 				}

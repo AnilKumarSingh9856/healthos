@@ -6,18 +6,21 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
 )
 
 var (
 	ErrUnauthenticated = apperror.ErrUnauthenticated
 	ErrNotFound        = apperror.ErrNotFound
+	ErrConflict        = apperror.ErrConflict
 	ErrInvalidInput    = apperror.ErrInvalidRequest
 )
 
@@ -69,9 +72,16 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 		return SessionCredential{}, ErrInvalidInput
 	}
 	now := s.now().UTC()
-	identity, err := domain.NewUserIdentity(uuid.New(), verified.Issuer, verified.Subject, now)
+	candidateUserID, err := identifier.NewUUID()
 	if err != nil {
-		return SessionCredential{}, ErrInvalidInput
+		return SessionCredential{}, operationError("generate_identity_owner_id", err)
+	}
+	identity, err := domain.NewUserIdentity(candidateUserID, verified.Issuer, verified.Subject, now)
+	if err != nil {
+		if errors.Is(err, domain.ErrInvalidIdentity) {
+			return SessionCredential{}, ErrInvalidInput
+		}
+		return SessionCredential{}, operationError("generate_identity_id", err)
 	}
 	identity.EmailVerified = verified.EmailVerified
 	if verified.EmailVerified {
@@ -80,6 +90,9 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	user, resolved, err := s.identities.ResolveOrCreate(ctx, identity, now)
 	if err != nil {
 		return SessionCredential{}, operationError("resolve_identity", err)
+	}
+	if !resolved.CanAuthenticate() {
+		return SessionCredential{}, domain.ErrRevokedIdentity
 	}
 	if !user.CanAuthenticate() {
 		return SessionCredential{}, domain.ErrInactiveUser
@@ -92,7 +105,10 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 		profile.Email = resolved.Email
 	}
 	profile.GivenName = firstNonEmpty(profile.GivenName, verified.GivenName)
-	profile.FamilyName = firstNonEmpty(profile.FamilyName, verified.FamilyName)
+	if (profile.FamilyName == nil || *profile.FamilyName == "") && verified.FamilyName != "" {
+		familyName := verified.FamilyName
+		profile.FamilyName = &familyName
+	}
 	profile.DisplayName = firstNonEmpty(profile.DisplayName, verified.DisplayName)
 	profile.UpdatedAt = now
 	if err := profile.Validate(); err != nil {
@@ -108,7 +124,15 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	clear(raw)
-	session := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, CreatedAt: now, ExpiresAt: now.Add(s.duration), UserAgent: safeMetadata(userAgent, 512), IP: safeMetadata(remoteAddr, 64)}
+	sessionID, err := identifier.NewUUID()
+	if err != nil {
+		return SessionCredential{}, operationError("generate_session_id", err)
+	}
+	var ipAddress *netip.Addr
+	if parsed, parseErr := netip.ParseAddr(strings.TrimSpace(remoteAddr)); parseErr == nil {
+		ipAddress = &parsed
+	}
+	session := domain.ApplicationSession{ID: sessionID, UserID: user.ID, UserIdentityID: resolved.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.duration), UserAgent: safeMetadata(userAgent, 512), IPAddress: ipAddress}
 	if err := s.sessions.CreateSession(ctx, session, sha256.Sum256([]byte(token))); err != nil {
 		return SessionCredential{}, operationError("create_session", err)
 	}
@@ -185,23 +209,81 @@ func (s *Service) Profile(ctx context.Context, userID uuid.UUID) (domain.User, d
 	return user, profile, nil
 }
 
+// TransitionAccount applies a lifecycle transition using optimistic concurrency.
+// No HTTP route exposes this operation until an authorized account-management module exists.
+func (s *Service) TransitionAccount(ctx context.Context, userID uuid.UUID, expectedVersion int64, next domain.AccountStatus) (domain.User, error) {
+	user, err := s.identities.User(ctx, userID)
+	if err != nil {
+		return domain.User{}, operationError("load_user", err)
+	}
+	if user.Version != expectedVersion {
+		return domain.User{}, apperror.ErrConflict
+	}
+	now := s.now().UTC()
+	if err := user.TransitionStatus(next, now); err != nil {
+		return domain.User{}, ErrInvalidInput
+	}
+	updated, err := s.identities.UpdateUserStatus(ctx, user, expectedVersion, now)
+	if err != nil {
+		return domain.User{}, operationError("update_user_status", err)
+	}
+	return updated, nil
+}
+
+// RevokeIdentity is an internal use case; it is not currently exposed over HTTP.
+func (s *Service) RevokeIdentity(ctx context.Context, userID, identityID uuid.UUID) error {
+	if userID == uuid.Nil || identityID == uuid.Nil {
+		return ErrNotFound
+	}
+	return operationError("revoke_identity", s.identities.RevokeIdentity(ctx, userID, identityID, s.now().UTC()))
+}
+
 func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, patch ProfilePatch) (domain.UserProfile, error) {
 	profile, err := s.profiles.Profile(ctx, userID)
 	if err != nil {
 		return domain.UserProfile{}, operationError("load_profile", err)
 	}
+	if patch.ExpectedVersion == nil {
+		loadedVersion := profile.Version
+		patch.ExpectedVersion = &loadedVersion
+	}
 	now := s.now().UTC()
-	patch.DisplayName, err = applyProfileField(&profile.DisplayName, patch.DisplayName, 120)
+	patch.DisplayName, err = applyProfileField(&profile.DisplayName, patch.DisplayName, 200)
 	if err != nil {
 		return domain.UserProfile{}, ErrInvalidInput
 	}
-	patch.GivenName, err = applyProfileField(&profile.GivenName, patch.GivenName, 80)
+	patch.GivenName, err = applyProfileField(&profile.GivenName, patch.GivenName, 100)
 	if err != nil {
 		return domain.UserProfile{}, ErrInvalidInput
 	}
-	patch.FamilyName, err = applyProfileField(&profile.FamilyName, patch.FamilyName, 80)
-	if err != nil {
-		return domain.UserProfile{}, ErrInvalidInput
+	if patch.FamilyName.Set {
+		patch.FamilyName.Value, err = applyNullableField(patch.FamilyName.Value, 100)
+		if err != nil {
+			return domain.UserProfile{}, ErrInvalidInput
+		}
+		profile.FamilyName = patch.FamilyName.Value
+	}
+	if patch.MiddleName.Set {
+		patch.MiddleName.Value, err = applyNullableField(patch.MiddleName.Value, 100)
+		if err != nil {
+			return domain.UserProfile{}, ErrInvalidInput
+		}
+		profile.MiddleName = patch.MiddleName.Value
+	}
+	if patch.PreferredName.Set {
+		patch.PreferredName.Value, err = applyNullableField(patch.PreferredName.Value, 100)
+		if err != nil {
+			return domain.UserProfile{}, ErrInvalidInput
+		}
+		profile.PreferredName = patch.PreferredName.Value
+	}
+	if patch.Locale != nil {
+		value := strings.TrimSpace(*patch.Locale)
+		profile.Locale, patch.Locale = value, &value
+	}
+	if patch.Timezone != nil {
+		value := strings.TrimSpace(*patch.Timezone)
+		profile.Timezone, patch.Timezone = value, &value
 	}
 	profile.UpdatedAt = now
 	if err := profile.Validate(); err != nil {
@@ -212,6 +294,17 @@ func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, patch Pro
 		return domain.UserProfile{}, operationError("update_profile", err)
 	}
 	return updated, nil
+}
+
+func applyNullableField(value *string, limit int) (*string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if utf8.RuneCountInString(trimmed) > limit {
+		return nil, ErrInvalidInput
+	}
+	return &trimmed, nil
 }
 
 func applyProfileField(current *string, requested *string, limit int) (*string, error) {

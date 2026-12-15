@@ -62,7 +62,7 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 
 func TestOIDCEnvironmentConfiguration(t *testing.T) {
 	clearConfigEnvironment(t)
-	t.Setenv("HEALTHOS_OIDC_ISSUER", "http://localhost:18081/realms/healthos-dev")
+	t.Setenv("HEALTHOS_OIDC_ISSUER", "http://localhost:18081")
 	t.Setenv("HEALTHOS_OIDC_CLIENT_ID", "healthos-api-dev")
 	t.Setenv("HEALTHOS_OIDC_REDIRECT_URL", "http://localhost:18080/api/v1/auth/callback")
 	t.Setenv("HEALTHOS_OIDC_SESSION_HOURS", "8")
@@ -106,7 +106,7 @@ func TestLoadRejectsProductionRuntimeConfiguration(t *testing.T) {
 	clearConfigEnvironment(t)
 	t.Setenv("HEALTHOS_ENVIRONMENT", "production")
 	t.Setenv("HEALTHOS_CONTAINER", "1")
-	t.Setenv("HEALTHOS_OIDC_ISSUER", "http://localhost:18081/realms/healthos-dev")
+	t.Setenv("HEALTHOS_OIDC_ISSUER", "http://localhost:18081")
 	t.Setenv("HEALTHOS_OIDC_CLIENT_ID", "healthos-api-dev")
 	t.Setenv("HEALTHOS_OIDC_REDIRECT_URL", "http://localhost:18080/api/v1/auth/callback")
 	if _, err := Load(); err == nil {
@@ -125,20 +125,20 @@ func TestInsecureOIDCURLsAreDevelopmentOnly(t *testing.T) {
 		{
 			name:        "development loopback",
 			environment: "development",
-			issuer:      "http://localhost:18081/realms/healthos-dev",
+			issuer:      "http://localhost:18081",
 			redirect:    "http://127.0.0.1:18080/api/v1/auth/callback",
 		},
 		{
 			name:        "test loopback",
 			environment: "test",
-			issuer:      "http://localhost:18081/realms/healthos-dev",
+			issuer:      "http://localhost:18081",
 			redirect:    "http://localhost:18080/api/v1/auth/callback",
 			wantErr:     true,
 		},
 		{
 			name:        "development remote HTTP",
 			environment: "development",
-			issuer:      "http://id.example/realms/healthos",
+			issuer:      "http://id.example",
 			redirect:    "http://localhost:18080/api/v1/auth/callback",
 			wantErr:     true,
 		},

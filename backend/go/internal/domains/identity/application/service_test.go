@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
 )
 
@@ -31,6 +33,9 @@ func (f *fakeRepository) ResolveOrCreate(_ context.Context, candidate domain.Use
 	defer f.mu.Unlock()
 	k := key(candidate.Issuer, candidate.Subject)
 	if i, ok := f.identities[k]; ok {
+		if !i.CanAuthenticate() {
+			return f.users[i.UserID], i, domain.ErrRevokedIdentity
+		}
 		if candidate.EmailVerified {
 			i.Email, i.EmailVerified = candidate.Email, true
 			f.identities[k] = i
@@ -40,14 +45,21 @@ func (f *fakeRepository) ResolveOrCreate(_ context.Context, candidate domain.Use
 		}
 		return f.users[i.UserID], i, nil
 	}
-	u := domain.NewUser(now)
+	publicID, err := identifier.NewPublicID(identifier.UserPrefix)
+	if err != nil {
+		return domain.User{}, domain.UserIdentity{}, err
+	}
+	u, err := domain.NewUser(publicID, now)
+	if err != nil {
+		return domain.User{}, domain.UserIdentity{}, err
+	}
 	candidate.UserID = u.ID
 	f.identities[k], f.users[u.ID] = candidate, u
 	email := ""
 	if candidate.EmailVerified {
 		email = candidate.Email
 	}
-	f.profiles[u.ID] = domain.UserProfile{UserID: u.ID, Email: email, UpdatedAt: now}
+	f.profiles[u.ID] = domain.UserProfile{UserID: u.ID, Email: email, Locale: "en", Timezone: "UTC", CreatedAt: now, UpdatedAt: now, Version: 1}
 	return u, candidate, nil
 }
 func (f *fakeRepository) User(_ context.Context, id uuid.UUID) (domain.User, error) {
@@ -58,6 +70,49 @@ func (f *fakeRepository) User(_ context.Context, id uuid.UUID) (domain.User, err
 		return u, ErrNotFound
 	}
 	return u, nil
+}
+func (f *fakeRepository) UpdateUserStatus(_ context.Context, user domain.User, expected int64, _ time.Time) (domain.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	current, ok := f.users[user.ID]
+	if !ok {
+		return domain.User{}, ErrNotFound
+	}
+	if current.Version != expected {
+		return domain.User{}, apperror.ErrConflict
+	}
+	user.Version = expected + 1
+	user.StatusChangedAt = user.StatusChangedAt.UTC()
+	user.UpdatedAt = user.StatusChangedAt
+	f.users[user.ID] = user
+	if user.Status != domain.AccountActive {
+		revokedAt := user.StatusChangedAt
+		for digest, session := range f.sessions {
+			if session.UserID == user.ID {
+				session.RevokedAt = &revokedAt
+				f.sessions[digest] = session
+			}
+		}
+	}
+	return user, nil
+}
+func (f *fakeRepository) RevokeIdentity(_ context.Context, userID, identityID uuid.UUID, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, identity := range f.identities {
+		if identity.ID == identityID && identity.UserID == userID {
+			identity.Status, identity.RevokedAt = domain.IdentityRevoked, &now
+			f.identities[k] = identity
+			for digest, session := range f.sessions {
+				if session.UserIdentityID == identityID {
+					session.RevokedAt = &now
+					f.sessions[digest] = session
+				}
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
 }
 func (f *fakeRepository) Profile(_ context.Context, id uuid.UUID) (domain.UserProfile, error) {
 	f.mu.Lock()
@@ -78,10 +133,11 @@ func (f *fakeRepository) UpdateProfile(_ context.Context, p domain.UserProfile) 
 	if current.GivenName == "" {
 		current.GivenName = p.GivenName
 	}
-	if current.FamilyName == "" {
+	if current.FamilyName == nil || *current.FamilyName == "" {
 		current.FamilyName = p.FamilyName
 	}
 	current.UpdatedAt = p.UpdatedAt
+	current.Version++
 	f.profiles[p.UserID] = current
 	return current, nil
 }
@@ -92,16 +148,32 @@ func (f *fakeRepository) UpdateEditableProfile(_ context.Context, userID uuid.UU
 	if !ok {
 		return domain.UserProfile{}, ErrNotFound
 	}
+	if patch.ExpectedVersion != nil && profile.Version != *patch.ExpectedVersion {
+		return domain.UserProfile{}, apperror.ErrConflict
+	}
 	if patch.DisplayName != nil {
 		profile.DisplayName = *patch.DisplayName
 	}
 	if patch.GivenName != nil {
 		profile.GivenName = *patch.GivenName
 	}
-	if patch.FamilyName != nil {
-		profile.FamilyName = *patch.FamilyName
+	if patch.FamilyName.Set {
+		profile.FamilyName = patch.FamilyName.Value
+	}
+	if patch.MiddleName.Set {
+		profile.MiddleName = patch.MiddleName.Value
+	}
+	if patch.PreferredName.Set {
+		profile.PreferredName = patch.PreferredName.Value
+	}
+	if patch.Locale != nil {
+		profile.Locale = *patch.Locale
+	}
+	if patch.Timezone != nil {
+		profile.Timezone = *patch.Timezone
 	}
 	profile.UpdatedAt = updatedAt
+	profile.Version++
 	f.profiles[userID] = profile
 	return profile, nil
 }
@@ -159,7 +231,7 @@ func TestSignInAndAuthenticateKeepsOpaqueSessionServerSide(t *testing.T) {
 	s := NewService(f, f, f, time.Hour)
 	now := time.Date(2026, 12, 13, 1, 2, 3, 0, time.UTC)
 	s.now = func() time.Time { return now }
-	credential, err := s.SignIn(context.Background(), VerifiedIdentity{Issuer: "https://issuer.example/realm", Subject: "keycloak-sub", Email: "person@example.test", EmailVerified: true, DisplayName: "Synthetic Person"}, "test-agent", "127.0.0.1")
+	credential, err := s.SignIn(context.Background(), VerifiedIdentity{Issuer: "https://issuer.example/realm", Subject: "zitadel-sub", Email: "person@example.test", EmailVerified: true, DisplayName: "Synthetic Person"}, "test-agent", "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +239,7 @@ func TestSignInAndAuthenticateKeepsOpaqueSessionServerSide(t *testing.T) {
 		t.Fatal("expected opaque session token and server-side record")
 	}
 	user, profile, session, err := s.Authenticate(context.Background(), credential.Token)
-	if err != nil || user.ID != credential.Session.UserID || profile.Email != "person@example.test" || session.ID != credential.Session.ID {
+	if err != nil || user.ID != credential.Session.UserID || profile.Email != "person@example.test" || session.ID != credential.Session.ID || user.PublicID == "" || session.UserIdentityID == uuid.Nil {
 		t.Fatalf("authenticate: user=%v profile=%v session=%v err=%v", user, profile, session, err)
 	}
 	if _, ok := f.sessions[sha256.Sum256([]byte(credential.Token))]; !ok {
@@ -211,6 +283,75 @@ func TestVerifiedEmailChangesDoNotAcceptUnverifiedReplacement(t *testing.T) {
 	_, profile, err = s.Profile(context.Background(), credential.Session.UserID)
 	if err != nil || profile.Email != "updated@example.test" {
 		t.Fatalf("verified email was not synchronized: %q, %v", profile.Email, err)
+	}
+}
+
+func TestOIDCLoginPreservesManuallyEditedProfile(t *testing.T) {
+	f := newFake()
+	s := NewService(f, f, f, time.Hour)
+	verified := VerifiedIdentity{Issuer: "https://issuer.example", Subject: "profile-preservation", DisplayName: "Provider Name", GivenName: "Provider", FamilyName: "Name"}
+	first, err := s.SignIn(context.Background(), verified, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manualDisplay, manualGiven := "Manual Display", "Manual Given"
+	if _, err := s.UpdateProfile(context.Background(), first.Session.UserID, ProfilePatch{DisplayName: &manualDisplay, GivenName: &manualGiven}); err != nil {
+		t.Fatal(err)
+	}
+	verified.DisplayName, verified.GivenName = "Changed Provider", "Changed"
+	if _, err := s.SignIn(context.Background(), verified, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, profile, err := s.Profile(context.Background(), first.Session.UserID)
+	if err != nil || profile.DisplayName != manualDisplay || profile.GivenName != manualGiven {
+		t.Fatalf("provider overwrote edited profile: %+v %v", profile, err)
+	}
+}
+
+func TestProfilePatchOptimisticConcurrencyAndNullableClearing(t *testing.T) {
+	f := newFake()
+	s := NewService(f, f, f, time.Hour)
+	c, err := s.SignIn(context.Background(), VerifiedIdentity{Issuer: "https://issuer.example", Subject: "profile-version"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	middle := "Middle"
+	_, current, err := s.Profile(context.Background(), c.Session.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := current.Version
+	updated, err := s.UpdateProfile(context.Background(), c.Session.UserID, ProfilePatch{MiddleName: NullableStringPatch{Set: true, Value: &middle}, ExpectedVersion: &version})
+	if err != nil || updated.MiddleName == nil || *updated.MiddleName != middle || updated.Version != current.Version+1 {
+		t.Fatalf("profile set: %+v %v", updated, err)
+	}
+	if _, err := s.UpdateProfile(context.Background(), c.Session.UserID, ProfilePatch{ExpectedVersion: &version}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale version accepted: %v", err)
+	}
+	nextVersion := updated.Version
+	cleared, err := s.UpdateProfile(context.Background(), c.Session.UserID, ProfilePatch{MiddleName: NullableStringPatch{Set: true}, ExpectedVersion: &nextVersion})
+	if err != nil || cleared.MiddleName != nil {
+		t.Fatalf("explicit nullable clearing failed: %+v %v", cleared, err)
+	}
+}
+
+func TestAccountSuspensionInvalidatesExistingApplicationSessions(t *testing.T) {
+	f := newFake()
+	s := NewService(f, f, f, time.Hour)
+	c, err := s.SignIn(context.Background(), VerifiedIdentity{Issuer: "https://issuer.example", Subject: "lifecycle"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := f.users[c.Session.UserID]
+	suspended, err := s.TransitionAccount(context.Background(), user.ID, user.Version, domain.AccountSuspended)
+	if err != nil || suspended.CanAuthenticate() {
+		t.Fatalf("suspend account: %+v %v", suspended, err)
+	}
+	if _, _, _, err := s.Authenticate(context.Background(), c.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("suspended account session remained valid: %v", err)
+	}
+	if _, err := s.TransitionAccount(context.Background(), user.ID, user.Version, domain.AccountClosed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale lifecycle version was accepted: %v", err)
 	}
 }
 

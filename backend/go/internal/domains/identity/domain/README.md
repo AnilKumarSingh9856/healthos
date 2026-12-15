@@ -3,10 +3,10 @@
 **Status:** CORE-01 development implementation authorized.
 
 ## Responsibility
-Own universal identity business invariants and state transitions.
+Own universal identity business invariants, identifier/contact value objects and account lifecycle transitions.
 
 ## What belongs here
-Entities, value objects, domain errors, policies and colocated unit tests when required.
+User, UserIdentity, UserProfile, UserContact and ApplicationSession models; identity/contact normalization; public identifier invariants; domain errors and lifecycle policies.
 
 ## Design pattern
 Domain model, value objects and explicit state transitions.

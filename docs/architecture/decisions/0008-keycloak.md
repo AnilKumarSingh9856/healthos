@@ -1,6 +1,6 @@
 # ADR 0008: Keycloak as HealthOS identity provider
 
-Status: owner-approved technology decision, development source configuration committed; runtime and product implementation gates remain open.
+Status: superseded by [ADR 0010](0010-zitadel.md). Retained as the historical Keycloak decision; its implementation and release evidence do not apply to the ZITADEL cutover.
 
 ## Decision and rationale
 Restore Keycloak as the independently deployed identity provider. Supersede earlier exclusions in ADR 0001, 0005 and 0007. Use the official Quarkus-based Java image quay.io/keycloak/keycloak:26.8.2, a published release confirmed against the official release and Docker guide on 2026-12-13. Verify image digest and security advisories before staging. Java is a deployment dependency, not a new HealthOS application language. Preserve Go/Chi, PostgreSQL, Kafka and domain-first architecture.

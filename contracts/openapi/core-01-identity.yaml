@@ -3,7 +3,7 @@ info:
   title: HealthOS Universal Identity API
   version: 1.0.0-dev
   description: >-
-    Development contract for CORE-01. Authentication is delegated to Keycloak;
+    Development contract for CORE-01. Authentication is delegated to ZITADEL;
     application sessions are opaque and server-side. JSON success responses use
     success, message and data. JSON errors use success, message and error_code,
     with optional field-level errors. Responses include a server-generated
@@ -16,7 +16,7 @@ servers:
 paths:
   /api/v1/auth/login:
     get:
-      summary: Begin Keycloak Authorization Code flow with PKCE
+      summary: Begin ZITADEL Authorization Code flow with PKCE
       parameters:
         - in: query
           name: return_to
@@ -68,6 +68,26 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MeResponse' }
+              example:
+                success: true
+                message: Account loaded.
+                data:
+                  id: 143229b7-47b9-44d6-a41e-bdbcd0a12698
+                  public_id: usr-7k9m4x2p8r6t3w5n
+                  status: active
+                  version: 1
+                  profile:
+                    given_name: Aarav
+                    middle_name: null
+                    family_name: Sharma
+                    display_name: Aarav Sharma
+                    preferred_name: null
+                    locale: en-IN
+                    timezone: Asia/Kolkata
+                    email: aarav@example.test
+                    created_at: '2026-12-15T00:00:00Z'
+                    updated_at: '2026-12-15T00:00:00Z'
+                    version: 1
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
@@ -85,7 +105,7 @@ paths:
     patch:
       summary: Update allowlisted personal profile fields
       security: [{ applicationSession: [] }]
-      description: Requires exact same-origin Origin header. Email and account status cannot be changed here. Unknown JSON properties are rejected. Omitted profile fields remain unchanged; an explicitly empty field clears that value.
+      description: Requires exact same-origin Origin header. Email, contact verification, avatar, and account status cannot be changed here. Unknown JSON properties are rejected. Omitted fields remain unchanged; null clears nullable name fields and an explicitly empty scalar name clears that value. Every update uses optimistic compare-and-swap against the loaded profile version. Supplying the returned version additionally rejects a client request based on stale profile data; omission remains supported for existing clients.
       requestBody:
         required: true
         content:
@@ -94,14 +114,20 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                display_name: { type: string, maxLength: 120 }
-                given_name: { type: string, maxLength: 80 }
-                family_name: { type: string, maxLength: 80 }
+                display_name: { type: string, maxLength: 200 }
+                given_name: { type: string, maxLength: 100 }
+                middle_name: { type: [string, 'null'], maxLength: 100 }
+                family_name: { type: [string, 'null'], maxLength: 100 }
+                preferred_name: { type: [string, 'null'], maxLength: 100 }
+                locale: { type: string, maxLength: 64, description: BCP 47 language tag. }
+                timezone: { type: string, maxLength: 128, description: IANA time-zone identifier. }
+                version: { type: integer, format: int64, minimum: 1, description: Optional optimistic concurrency precondition. }
       responses:
         '200': { description: Updated own profile, content: { application/json: { schema: { $ref: '#/components/schemas/ProfileResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
@@ -139,7 +165,7 @@ paths:
         - in: path
           name: sessionID
           required: true
-          schema: { type: string, format: uuid }
+          schema: { type: string, format: uuid, description: Existing session UUID is retained as this endpoint's external identifier for compatibility. }
       responses:
         '204': { description: Session revoked; current session cookie is cleared if applicable. }
         '401': { $ref: '#/components/responses/Error' }
@@ -216,10 +242,12 @@ components:
             data: { $ref: '#/components/schemas/MeData' }
     MeData:
       type: object
-      required: [id, status, profile]
+      required: [id, public_id, status, version, profile]
       properties:
-        id: { type: string, format: uuid }
-        status: { type: string, enum: [active, suspended, closed] }
+        id: { type: string, format: uuid, deprecated: true, description: Stable internal UUID retained for existing consumers during the documented contract transition. }
+        public_id: { type: string, pattern: '^usr-[0123456789abcdefghjkmnpqrstvwxyz]{16}$', description: Canonical immutable public user identifier. }
+        status: { type: string, enum: [pending, active, suspended, closed] }
+        version: { type: integer, format: int64, minimum: 1 }
         profile: { $ref: '#/components/schemas/Profile' }
     ProfileResponse:
       allOf:
@@ -242,13 +270,19 @@ components:
           items: { $ref: '#/components/schemas/Session' }
     Profile:
       type: object
-      required: [display_name, given_name, family_name, email, updated_at]
+      required: [display_name, given_name, middle_name, family_name, preferred_name, locale, timezone, email, created_at, updated_at, version]
       properties:
-        display_name: { type: string, maxLength: 120 }
-        given_name: { type: string, maxLength: 80 }
-        family_name: { type: string, maxLength: 80 }
-        email: { type: string, maxLength: 254, description: Verified provider attribute; not an identity key. }
+        display_name: { type: string, maxLength: 200 }
+        given_name: { type: string, maxLength: 100 }
+        middle_name: { type: [string, 'null'], maxLength: 100 }
+        family_name: { type: [string, 'null'], maxLength: 100 }
+        preferred_name: { type: [string, 'null'], maxLength: 100 }
+        locale: { type: string, maxLength: 64 }
+        timezone: { type: string, maxLength: 128 }
+        email: { type: string, maxLength: 254, deprecated: true, description: Compatibility field. New contact verification data is held in the internal contacts model. }
+        created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        version: { type: integer, format: int64, minimum: 1 }
     Session:
       type: object
       required: [id, created_at, expires_at, current, user_agent]

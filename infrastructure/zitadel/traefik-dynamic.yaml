@@ -1,0 +1,29 @@
+http:
+  routers:
+    zitadel-login:
+      rule: "PathPrefix(`/ui/v2/login`)"
+      service: zitadel-login
+      priority: 100
+      middlewares: [trusted-public-host]
+    zitadel-api:
+      rule: "PathPrefix(`/`)"
+      service: zitadel-api
+      priority: 1
+      middlewares: [trusted-public-host]
+  middlewares:
+    trusted-public-host:
+      headers:
+        customRequestHeaders:
+          X-Zitadel-Public-Host: localhost:18081
+          X-Zitadel-Forward-Host: localhost:18081
+          X-Forwarded-Host: localhost:18081
+          X-Forwarded-Proto: http
+  services:
+    zitadel-api:
+      loadBalancer:
+        servers:
+          - url: "h2c://zitadel:8080"
+    zitadel-login:
+      loadBalancer:
+        servers:
+          - url: "http://zitadel-login:3000"
