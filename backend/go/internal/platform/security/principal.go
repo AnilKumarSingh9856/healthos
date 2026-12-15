@@ -8,7 +8,7 @@ import (
 )
 
 // Principal identifies a verified application actor. It does not authorize
-// access to any tenant or business resource and contains no credentials or PII.
+// access to any tenant or business resource and contains no credential material or profile/contact attributes.
 type Principal struct {
 	UserID     uuid.UUID
 	PublicID   string

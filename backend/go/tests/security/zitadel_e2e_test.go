@@ -342,6 +342,47 @@ func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 		t.Fatal("revoked session remained authenticated")
 	}
 
+	// Single-session logout must leave the other session usable.
+	readProfile(t, flow.client)
+	third := beginSyntheticAuthorization(t, env)
+	completeFlow(t, third)
+	readProfile(t, third.client)
+
+	logoutAll, err := http.NewRequest(http.MethodPost, localAPI+"/api/v1/auth/logout-all", nil)
+	if err != nil {
+		t.Fatal("prepare logout all")
+	}
+	logoutAll.Header.Set("Origin", "https://untrusted.example")
+	resp, err = flow.client.Do(logoutAll)
+	if err != nil {
+		t.Fatal("exercise logout-all origin check")
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatal("cross-origin logout-all was not denied")
+	}
+	readProfile(t, third.client)
+
+	logoutAll.Header.Set("Origin", localAPI)
+	resp, err = flow.client.Do(logoutAll)
+	if err != nil {
+		t.Fatal("revoke all application sessions")
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout-all returned HTTP %d", resp.StatusCode)
+	}
+	for _, client := range []*http.Client{flow.client, third.client} {
+		resp, err = client.Get(localAPI + "/api/v1/me")
+		if err != nil {
+			t.Fatal("verify revoked application sessions")
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatal("logout-all left an application session authenticated")
+		}
+	}
+
 	resp, err = replayClient.Get(localAPI + "/api/v1/auth/callback?code=synthetic&state=wrong")
 	if err != nil {
 		t.Fatal("exercise missing transaction case")
