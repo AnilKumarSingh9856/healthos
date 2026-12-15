@@ -180,6 +180,14 @@ func (s *Service) RevokeCurrent(ctx context.Context, token string) error {
 	return operationError("revoke_session", s.sessions.RevokeByDigest(ctx, sha256.Sum256([]byte(token)), s.now().UTC()))
 }
 
+// RevokeAllSessions invalidates all application sessions owned by the authenticated account.
+func (s *Service) RevokeAllSessions(ctx context.Context, userID uuid.UUID) error {
+	if userID == uuid.Nil {
+		return ErrUnauthenticated
+	}
+	return operationError("revoke_all_sessions", s.sessions.RevokeAllSessions(ctx, userID, s.now().UTC()))
+}
+
 func (s *Service) ListSessions(ctx context.Context, userID uuid.UUID) ([]domain.ApplicationSession, error) {
 	items, err := s.sessions.Sessions(ctx, userID, s.now().UTC())
 	if err != nil {

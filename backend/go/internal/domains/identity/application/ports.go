@@ -44,6 +44,7 @@ type SessionRepository interface {
 	Sessions(context.Context, uuid.UUID, time.Time) ([]domain.ApplicationSession, error)
 	RevokeSession(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error)
 	RevokeByDigest(context.Context, [32]byte, time.Time) error
+	RevokeAllSessions(context.Context, uuid.UUID, time.Time) error
 }
 
 type LoginTransaction struct {

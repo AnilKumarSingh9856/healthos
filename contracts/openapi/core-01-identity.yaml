@@ -58,6 +58,18 @@ paths:
         '503': { $ref: '#/components/responses/Error' }
         '504': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout-all:
+    post:
+      summary: Revoke all application sessions belonging to the caller
+      security: [{ applicationSession: [] }]
+      description: Requires exact same-origin Origin header. Revokes all existing HealthOS application sessions, including the current one. Does not revoke upstream ZITADEL SSO sessions or prevent a subsequent new login.
+      responses:
+        '204': { description: All existing application sessions revoked and current cookie expired. }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/me:
     get:
       summary: Get authenticated user's own personal profile

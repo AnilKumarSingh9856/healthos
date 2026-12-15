@@ -12,6 +12,7 @@ import (
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/security"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
@@ -107,6 +108,13 @@ func (r *testRepo) RevokeSession(_ context.Context, uid, sid uuid.UUID, now time
 	r.session.RevokedAt = &now
 	return true, nil
 }
+func (r *testRepo) RevokeAllSessions(_ context.Context, uid uuid.UUID, now time.Time) error {
+	if r.user.ID == uid {
+		r.session.RevokedAt = &now
+	}
+	return nil
+}
+
 func (r *testRepo) RevokeByDigest(_ context.Context, d [32]byte, now time.Time) error {
 	if d == r.digest {
 		r.session.RevokedAt = &now
@@ -377,5 +385,51 @@ func TestLoginUsesHttpOnlyTransactionCookieAndSafeReturnPath(t *testing.T) {
 	cookie := w.Result().Cookies()[0]
 	if cookie.Name != transactionCookie || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Value != strings.Repeat("t", 43) {
 		t.Fatalf("unsafe transaction cookie: %#v", cookie)
+	}
+}
+
+func TestAuthenticatedPrincipalBoundary(t *testing.T) {
+	h, repo, token := testHandler(t)
+	observed := false
+	handler := h.Authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := security.PrincipalFromContext(r.Context())
+		observed = ok && p.UserID == repo.user.ID && p.PublicID == repo.user.PublicID && p.IdentityID == repo.session.UserIdentityID && p.SessionID == repo.session.ID
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/private", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	req.Header.Set("X-User-ID", uuid.NewString())
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent || !observed {
+		t.Fatal("validated actor was not propagated")
+	}
+}
+
+func TestLogoutAllRequiresSessionAndSameOrigin(t *testing.T) {
+	h, repo, token := testHandler(t)
+	routes := h.Routes()
+	for _, test := range []struct {
+		token, origin string
+		want          int
+	}{
+		{"", "http://localhost:18080", http.StatusUnauthorized},
+		{token, "https://other.example", http.StatusForbidden},
+		{token, "http://localhost:18080", http.StatusNoContent},
+		{token, "http://localhost:18080", http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout-all", nil)
+		req.Header.Set("Origin", test.origin)
+		if test.token != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: test.token})
+		}
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, req)
+		if w.Code != test.want {
+			t.Fatalf("status=%d want=%d", w.Code, test.want)
+		}
+		if test.want == http.StatusNoContent && (repo.session.RevokedAt == nil || w.Body.Len() != 0 || !strings.Contains(w.Header().Get("Set-Cookie"), "Max-Age=0")) {
+			t.Fatal("logout all did not revoke the session and clear its cookie")
+		}
 	}
 }

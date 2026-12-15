@@ -10,7 +10,7 @@ This file tracks public-safe engineering increments. Private requirements remain
 
 ## Build 01 — CORE-01 Universal Identity
 
-- Status: development implementation in progress; ZITADEL provider cutover and additive CORE-01 identifier/profile/contact migration are under review. Live startup and OIDC application provisioning remain unverified.
+- Status: synthetic development CI passed at c8e50f3 (Actions 49480667463); live startup, OIDC provisioning, populated migrations and required identity tests verified. Remaining product/security acceptance and subsequent increment verification are open.
 - Scope: permanent UUIDv4 internal IDs and public resource IDs per ADR 0011; trusted issuer/subject mappings; personal profile, contacts and account lifecycle; identity-bound server-side sessions; ZITADEL OIDC Authorization Code with PKCE; own-profile and session APIs.
 - Exclusions: credentials/password storage, custom authentication or cryptography, tenant membership, clinical records, unrestricted administration, frontend, and production deployment.
 - Design, contracts, schema, implementation, synthetic integration/security evidence and unresolved risks are recorded in the CORE-01 design and Build 01 engineering note.
@@ -28,4 +28,4 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Apply the idiomatic Go standards in AGENTS.md incrementally, not as a new foundation redesign.
 - Correct profile initialization/constraints, contact verification, session creation and revocation consistency, and migration upgrade behavior.
 - Preserve the original 0005 migration bytes and accept only the explicitly recorded corrected 0005 variant for new upgrades; 0007 converges both paths. No historical checksum is rewritten.
-- ZITADEL startup, supported application provisioning, actual Login V2 authentication, mandatory live integration evidence and review of private requirements remain acceptance gates. Do not mark this increment complete merely because unit tests pass.
+- See docs/engineering/core-01-correction.md for verified CI evidence and remaining gates. The private requirements were reviewed in the project context; no source text is committed. Registration, recovery/MFA, verified linking, provider-wide revocation and lifecycle audit/event integration need explicit acceptance evidence. Do not mark the module complete or promote prematurely.

@@ -16,6 +16,7 @@ import (
 	platformhttpserver "github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/request"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/security"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/go-chi/chi/v5"
@@ -76,14 +77,15 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/api/v1/auth/login", h.login)
 	r.Get("/api/v1/auth/callback", h.callback)
 	r.Group(func(auth chi.Router) {
-		auth.Use(h.authenticate)
+		auth.Use(h.Authenticate)
 		auth.Get("/api/v1/me", h.me)
 		auth.Head("/api/v1/me", h.me)
-		auth.With(h.sameOrigin).Patch("/api/v1/me", h.updateProfile)
-		auth.With(h.sameOrigin).Post("/api/v1/auth/logout", h.logout)
+		auth.With(h.RequireSameOrigin).Patch("/api/v1/me", h.updateProfile)
+		auth.With(h.RequireSameOrigin).Post("/api/v1/auth/logout", h.logout)
+		auth.With(h.RequireSameOrigin).Post("/api/v1/auth/logout-all", h.logoutAll)
 		auth.Get("/api/v1/me/sessions", h.sessions)
 		auth.Head("/api/v1/me/sessions", h.sessions)
-		auth.With(h.sameOrigin).Delete("/api/v1/me/sessions/{sessionID}", h.revokeSession)
+		auth.With(h.RequireSameOrigin).Delete("/api/v1/me/sessions/{sessionID}", h.revokeSession)
 	})
 }
 
@@ -155,7 +157,8 @@ func isOperationalError(err error) bool {
 	}
 }
 
-func (h *Handler) authenticate(next http.Handler) http.Handler {
+// Authenticate validates the server-side session before propagating the actor.
+func (h *Handler) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(sessionCookie)
 		if err != nil {
@@ -170,12 +173,14 @@ func (h *Handler) authenticate(next http.Handler) http.Handler {
 			h.writeError(w, r, err)
 			return
 		}
-		ctx := context.WithValue(r.Context(), principalKey{}, principal{user: user, profile: profile, session: session})
+		ctx := security.WithPrincipal(r.Context(), security.Principal{UserID: user.ID, PublicID: user.PublicID, IdentityID: session.UserIdentityID, SessionID: session.ID})
+		ctx = context.WithValue(ctx, principalKey{}, principal{user: user, profile: profile, session: session})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func (h *Handler) sameOrigin(next http.Handler) http.Handler {
+// RequireSameOrigin protects cookie-authenticated state changes.
+func (h *Handler) RequireSameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != h.origin {
 			h.writeError(w, r, apperror.ErrForbidden)
@@ -283,6 +288,15 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 			h.writeError(w, r, err)
 			return
 		}
+	}
+	http.SetCookie(w, expiredCookie(sessionCookie, "/api/v1", h.secure))
+	h.writeSuccess(w, r, http.StatusNoContent, "", nil)
+}
+
+func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
+	if err := h.service.RevokeAllSessions(r.Context(), currentPrincipal(r).user.ID); err != nil {
+		h.writeError(w, r, err)
+		return
 	}
 	http.SetCookie(w, expiredCookie(sessionCookie, "/api/v1", h.secure))
 	h.writeSuccess(w, r, http.StatusNoContent, "", nil)

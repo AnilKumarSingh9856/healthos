@@ -360,6 +360,20 @@ func (r *Repository) RevokeSession(ctx context.Context, ownerID, sessionID uuid.
 	return ct.RowsAffected() == 1, nil
 }
 
+// RevokeAllSessions serializes with session creation using the account lock.
+// New sessions established after this operation commits are not affected.
+func (r *Repository) RevokeAllSessions(ctx context.Context, userID uuid.UUID, now time.Time) error {
+	err := database.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var owner uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM healthos.users WHERE id=$1 FOR UPDATE`, userID).Scan(&owner); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=GREATEST($2,created_at),revocation_reason='user_logout_all' WHERE user_id=$1 AND revoked_at IS NULL`, userID, now)
+		return err
+	})
+	return translateError(err)
+}
+
 func (r *Repository) RevokeByDigest(ctx context.Context, digest [32]byte, now time.Time) error {
 	_, err := r.pool.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=GREATEST($2,created_at),revocation_reason='user_logout' WHERE token_digest=$1 AND revoked_at IS NULL`, digest[:], now)
 	return translateError(err)

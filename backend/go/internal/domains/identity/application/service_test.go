@@ -220,6 +220,18 @@ func (f *fakeRepository) RevokeSession(_ context.Context, uid, sid uuid.UUID, no
 	}
 	return false, nil
 }
+func (f *fakeRepository) RevokeAllSessions(_ context.Context, uid uuid.UUID, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for digest, session := range f.sessions {
+		if session.UserID == uid && session.RevokedAt == nil {
+			session.RevokedAt = &now
+			f.sessions[digest] = session
+		}
+	}
+	return nil
+}
+
 func (f *fakeRepository) RevokeByDigest(_ context.Context, d [32]byte, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -480,5 +492,36 @@ func TestExplicitlyClearedNamesSurviveSignIn(t *testing.T) {
 	profile, err := f.Profile(ctx, first.Session.UserID)
 	if err != nil || profile.FamilyName != nil || profile.DisplayName != "" {
 		t.Fatal("provider login repopulated explicitly cleared names")
+	}
+}
+
+func TestRevokeAllSessionsIsOwnerScoped(t *testing.T) {
+	f := newFake()
+	service := NewService(f, f, f, time.Hour)
+	ctx := context.Background()
+	identity := VerifiedIdentity{Issuer: "https://issuer.example", Subject: "owner", Email: "owner@example.test", EmailVerified: true}
+	first, err := service.SignIn(ctx, identity, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.SignIn(ctx, identity, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.Subject = "other"
+	other, err := service.SignIn(ctx, identity, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RevokeAllSessions(ctx, first.Session.UserID); err != nil {
+		t.Fatal(err)
+	}
+	for _, credential := range []SessionCredential{first, second} {
+		if _, _, _, err := service.Authenticate(ctx, credential.Token); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatal("revoked session still authenticates")
+		}
+	}
+	if _, _, _, err := service.Authenticate(ctx, other.Token); err != nil {
+		t.Fatal("unrelated account session revoked")
 	}
 }

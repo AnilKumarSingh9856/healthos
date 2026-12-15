@@ -554,3 +554,42 @@ func TestPostgresSessionCreationAndContactVerificationCorrections(t *testing.T) 
 		t.Fatal("revoked identity created an application session")
 	}
 }
+
+func TestPostgresRevokeAllSessionsIsOwnerScoped(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	service := application.NewService(repo, repo, repo, time.Hour)
+	identity := application.VerifiedIdentity{Issuer: "https://logout.synthetic.invalid", Subject: uuid.NewString(), Email: "logout@example.test", EmailVerified: true}
+	first, err := service.SignIn(ctx, identity, "", "")
+	if err != nil {
+		t.Fatal("create first synthetic session")
+	}
+	cleanupSyntheticUser(t, cleanupPool, first.Session.UserID)
+	second, err := service.SignIn(ctx, identity, "", "")
+	if err != nil {
+		t.Fatal("create second synthetic session")
+	}
+	identity.Subject = uuid.NewString()
+	other, err := service.SignIn(ctx, identity, "", "")
+	if err != nil {
+		t.Fatal("create unrelated synthetic session")
+	}
+	cleanupSyntheticUser(t, cleanupPool, other.Session.UserID)
+	if err := service.RevokeAllSessions(ctx, first.Session.UserID); err != nil {
+		t.Fatal("revoke all owner sessions")
+	}
+	for _, c := range []application.SessionCredential{first, second} {
+		if _, _, _, err := service.Authenticate(ctx, c.Token); !errors.Is(err, application.ErrUnauthenticated) {
+			t.Fatal("revoked session authenticated")
+		}
+	}
+	if _, _, _, err := service.Authenticate(ctx, other.Token); err != nil {
+		t.Fatal("other account was affected")
+	}
+	items, err := service.ListSessions(ctx, first.Session.UserID)
+	if err != nil || len(items) != 0 {
+		t.Fatal("revoked sessions remain listed")
+	}
+}
