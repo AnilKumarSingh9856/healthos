@@ -6,7 +6,7 @@ services:
     environment:
       HEALTHOS_CONTAINER: "1"
       HEALTHOS_OIDC_ISSUER: http://localhost:18081
-      HEALTHOS_OIDC_CLIENT_ID: healthos-api-dev
+      HEALTHOS_OIDC_CLIENT_ID: "${HEALTHOS_OIDC_CLIENT_ID:-}"
       HEALTHOS_OIDC_REDIRECT_URL: http://localhost:18080/api/v1/auth/callback
       HEALTHOS_OIDC_SESSION_HOURS: "12"
     # Local secret files are owned by the developer; Make exports their UID/GID.
@@ -192,6 +192,9 @@ services:
       ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
       ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "true"
       ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel/bootstrap/login-client.pat
+      ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel/admin-bootstrap/provision.pat
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: healthos-dev-provisioner
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: HealthOS development provisioning
       ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
       ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: HealthOS Login V2
       ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
@@ -199,9 +202,10 @@ services:
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:18081/ui/v2/login/
       ZITADEL_OIDC_DEFAULTLOGINURLV2: http://localhost:18081/ui/v2/login/login?authRequest=
       ZITADEL_OIDC_DEFAULTLOGOUTURLV2: http://localhost:18081/ui/v2/login/logout?post_logout_redirect=
-      ZITADEL_LOGSTORE_ACCESS_STDOUT_ENABLED: "true"
+      ZITADEL_LOGSTORE_ACCESS_STDOUT_ENABLED: "false"
     volumes:
       - zitadel_bootstrap:/zitadel/bootstrap
+      - zitadel_admin_bootstrap:/zitadel/admin-bootstrap
     secrets: [zitadel_masterkey, zitadel_runtime, zitadel_steps]
     networks: [database, identity]
     depends_on:
@@ -216,6 +220,8 @@ services:
       retries: 12
       start_period: 30s
     cap_drop: [ALL]
+    # Development only: read owner-only host secret files as the official root image user.
+    cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     stop_grace_period: 45s
   zitadel-login:
@@ -239,12 +245,13 @@ services:
       zitadel:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ui/v2/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "/bin/sh", "-c", "node /app/healthcheck.mjs http://localhost:3000/ui/v2/login/healthy"]
       interval: 15s
       timeout: 5s
       retries: 6
       start_period: 30s
     cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
   zitadel-proxy:
     image: traefik:v3.7.7
@@ -283,6 +290,7 @@ volumes:
   postgres_data:
   kafka_data:
   zitadel_bootstrap:
+  zitadel_admin_bootstrap:
 secrets:
   db_admin:
     file: ./.secrets/db_admin

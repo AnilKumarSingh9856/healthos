@@ -13,7 +13,7 @@ for name in "${names[@]}"; do
 done
 if (( count == 0 )); then
   openssl rand -hex 32 > .secrets/zitadel_db
-  { printf "H!"; openssl rand -hex 32 | tr -d "\n"; } > .secrets/zitadel_admin
+  { printf "Ha1!"; openssl rand -hex 32 | tr -d "\n"; } > .secrets/zitadel_admin
   openssl rand -hex 16 | tr -d "\n" > .secrets/zitadel_masterkey
   openssl rand -base64 32 > .secrets/zitadel_login_cookie
 elif (( count != ${#names[@]} )); then
@@ -33,6 +33,7 @@ chmod 600 .secrets/zitadel-login.env
 } > .secrets/zitadel_runtime.yaml
 {
   printf 'FirstInstance:\n  Org:\n    Name: HealthOS Development\n    Human:\n      UserName: healthos-admin\n      FirstName: HealthOS\n      LastName: Development Admin\n      Email:\n        Address: admin@healthos.localhost\n        Verified: true\n      Password: %s\n      PasswordChangeRequired: true\n' "$(cat .secrets/zitadel_admin)"
+  printf '    Machine:\n      Pat:\n        ExpirationDate: "%s"\n' "$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)"
 } > .secrets/zitadel_steps.yaml
 chmod 600 .secrets/zitadel_runtime.yaml .secrets/zitadel_steps.yaml
 echo "ZITADEL development secrets ready (values not displayed). The persistent master key and existing credentials are never regenerated."

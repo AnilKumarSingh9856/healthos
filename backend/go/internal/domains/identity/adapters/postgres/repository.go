@@ -65,10 +65,9 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 		if status != domain.AccountActive {
 			return user, identity, domain.ErrInactiveUser
 		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return user, identity, translateError(err)
+
+		err = scanIdentity(tx.QueryRow(ctx, `SELECT i.id,i.user_id,i.issuer,i.subject,i.email,i.email_verified,i.status,i.linked_at,i.last_used_at,i.revoked_at,i.created_at,i.updated_at,u.id,u.public_id,u.status,u.status_changed_at,u.last_login_at,u.created_at,u.updated_at,u.closed_at,u.version FROM healthos.user_identities i JOIN healthos.users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2 FOR UPDATE OF i`, candidate.Issuer, candidate.Subject), &identity, &user)
 	}
-	err = scanIdentity(tx.QueryRow(ctx, `SELECT i.id,i.user_id,i.issuer,i.subject,i.email,i.email_verified,i.status,i.linked_at,i.last_used_at,i.revoked_at,i.created_at,i.updated_at,u.id,u.public_id,u.status,u.status_changed_at,u.last_login_at,u.created_at,u.updated_at,u.closed_at,u.version FROM healthos.user_identities i JOIN healthos.users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2 FOR UPDATE OF i`, candidate.Issuer, candidate.Subject), &identity, &user)
 	if err == nil {
 		if !identity.CanAuthenticate() {
 			return user, identity, domain.ErrRevokedIdentity
@@ -77,11 +76,7 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 			identity.Email, identity.EmailVerified, identity.UpdatedAt = candidate.Email, true, now
 			_, err = tx.Exec(ctx, `UPDATE healthos.user_identities SET email=$2,email_verified=true,updated_at=$3 WHERE id=$1`, identity.ID, identity.Email, now)
 			if err == nil {
-				var tag pgconn.CommandTag
-				tag, err = tx.Exec(ctx, `UPDATE healthos.user_profiles SET email=$2,updated_at=$3,version=version+1 WHERE user_id=$1`, identity.UserID, identity.Email, now)
-				if err == nil && tag.RowsAffected() != 1 {
-					err = pgx.ErrNoRows
-				}
+				_, err = tx.Exec(ctx, `UPDATE healthos.user_profiles SET email=$2,updated_at=GREATEST(updated_at,$3),version=version+1 WHERE user_id=$1 AND email IS DISTINCT FROM $2`, identity.UserID, identity.Email, now)
 			}
 			if err == nil {
 				err = insertVerifiedContact(ctx, tx, identity, now)

@@ -55,10 +55,13 @@ func NewWithObserver(ctx context.Context, cfg OIDCConfig, transactions applicati
 		return nil, dependencyError(err)
 	}
 	verifier := provider.Verifier(&oidc.Config{ClientID: cfg.ClientID})
+	endpoint := provider.Endpoint()
+	// Public PKCE clients authenticate through the client_id form parameter.
+	endpoint.AuthStyle = oauth2.AuthStyleInParams
 	return &Client{
 		provider:     provider,
 		verifier:     verifier,
-		oauth:        oauth2.Config{ClientID: cfg.ClientID, Endpoint: provider.Endpoint(), RedirectURL: cfg.RedirectURL, Scopes: []string{oidc.ScopeOpenID, "profile", "email"}},
+		oauth:        oauth2.Config{ClientID: cfg.ClientID, Endpoint: endpoint, RedirectURL: cfg.RedirectURL, Scopes: []string{oidc.ScopeOpenID, "profile", "email"}},
 		httpClient:   client,
 		transactions: transactions,
 		clock:        time.Now,
@@ -169,6 +172,21 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 	if err := idToken.Claims(&claims); err != nil {
 		c.fail(ctx, "claims")
 		return application.VerifiedIdentity{}, "", ErrInvalidCallback
+	}
+	// Standard OIDC providers may return profile/email claims only at UserInfo.
+	// Never use those claims unless the subject exactly matches the verified ID token.
+	if claims.Email == "" || claims.Name == "" {
+		info, err := c.provider.UserInfo(oidc.ClientContext(ctx, c.httpClient), oauth2.StaticTokenSource(token))
+		if err != nil {
+			c.fail(ctx, "userinfo")
+			return application.VerifiedIdentity{}, "", dependencyError(err)
+		}
+		if info.Subject != idToken.Subject {
+			return application.VerifiedIdentity{}, "", ErrInvalidCallback
+		}
+		if err := info.Claims(&claims); err != nil {
+			return application.VerifiedIdentity{}, "", ErrInvalidCallback
+		}
 	}
 	verified := application.VerifiedIdentity{Issuer: idToken.Issuer, Subject: idToken.Subject, DisplayName: claims.Name, GivenName: claims.GivenName, FamilyName: claims.FamilyName, EmailVerified: claims.EmailVerified}
 	if claims.EmailVerified {

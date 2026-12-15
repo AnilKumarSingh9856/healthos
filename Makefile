@@ -23,7 +23,7 @@ db-check-existing: db-up
 	docker compose run --rm --no-deps db-migrate --verify
 	docker compose run --rm --no-deps db-verify
 dev: db-init idp-up
-	docker compose up -d --build api
+	HEALTHOS_OIDC_CLIENT_ID="$(cat .secrets/zitadel-client-id)" docker compose up -d --build api
 stop:
 	docker compose --profile events --profile identity stop
 status:
@@ -55,8 +55,8 @@ idp-up: db-up idp-secrets
 	bash scripts/idp-up.sh
 idp-verify:
 	bash scripts/idp-verify.sh
-identity-verify: db-init idp-up
-	cd backend/go && HEALTHOS_E2E_OIDC_ISSUER=http://localhost:18081 go test ./tests/security -run 'TestZitadelOIDCTokenVerifierRejectsInvalidTokens|TestZitadelCallbackRejectsNonceMismatch' -count=1
+identity-verify: dev
+	bash scripts/identity-verify.sh
 idp-status:
 	docker compose --profile identity ps zitadel zitadel-login zitadel-proxy
 idp-stop:

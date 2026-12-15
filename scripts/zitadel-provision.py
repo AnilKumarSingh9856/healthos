@@ -1,0 +1,177 @@
+"""Local development provisioning via ZITADEL's published management and user APIs.
+
+No credentials are passed on command lines, emitted in errors, or mounted in HealthOS.
+This script intentionally refuses non-local endpoints and does not edit provider tables.
+"""
+import json
+import os
+import pathlib
+import re
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SECRET = ROOT / ".secrets"
+ISSUER = "http://localhost:18081"
+CALLBACK = "http://localhost:18080/api/v1/auth/callback"
+PROJECT = "HealthOS Development API"
+APP = "HealthOS Web PKCE"
+
+
+class ProvisionError(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+def read_secret(name):
+    path = SECRET / name
+    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+        raise ProvisionError("missing or insecure local credential file: " + name)
+    return path.read_text().strip()
+
+
+def write_secret(name, value):
+    path = SECRET / name
+    if path.is_symlink():
+        raise ProvisionError("refusing symlinked credential file")
+    tmp = SECRET / (".tmp-" + secrets.token_hex(16))
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(value + "\n")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def call(method, path, payload=None):
+    if not path.startswith("/") or path.startswith("//"):
+        raise ProvisionError("invalid provider path")
+    headers = {"Authorization": "Bearer " + read_secret("zitadel-provision.pat"), "Content-Type": "application/json"}
+    req = urllib.request.Request(ISSUER + path, None if payload is None else json.dumps(payload).encode(), headers, method=method)
+    try:
+        with OPENER.open(req, timeout=10) as response:
+            return json.loads(response.read(2 << 20) or b"{}")
+    except urllib.error.HTTPError as exc:
+        raise ProvisionError("provider API returned HTTP " + str(exc.code) + " for " + method + " " + path.split("?")[0]) from None
+    except (OSError, ValueError):
+        raise ProvisionError("provider API unavailable or returned invalid JSON") from None
+
+
+def unique_named(items, name):
+    matches = [item for item in items if item.get("name") == name]
+    if len(matches) > 1:
+        raise ProvisionError("ambiguous existing development resource: " + name)
+    return matches[0] if matches else None
+
+
+def named(path, name):
+    # Exact server-side name query avoids pagination-driven duplicate creation.
+    response = call("POST", path, {"query": {"limit": 100}, "queries": [{"nameQuery": {"name": name, "method": "TEXT_QUERY_METHOD_EQUALS"}}]})
+    return unique_named(response.get("result", []), name)
+
+
+def application():
+    org = call("GET", "/management/v1/orgs/me").get("org", {})
+    if org.get("name") != "HealthOS Development":
+        raise ProvisionError("provisioning PAT is not scoped to the expected development organization")
+    projects = "/management/v1/projects"
+    project = named(projects + "/_search", PROJECT)
+    if not project:
+        result = call("POST", projects, {"name": PROJECT, "projectRoleAssertion": False, "projectRoleCheck": False, "hasProjectCheck": False})
+        project = {"id": result["id"]}
+    project_id = project.get("id", "")
+    if not re.fullmatch(r"[0-9]+", project_id):
+        raise ProvisionError("invalid project identifier")
+    apps = projects + "/" + project_id + "/apps"
+    app = named(apps + "/_search", APP)
+    wanted = {
+        "redirectUris": [CALLBACK],
+        "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
+        "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
+        "appType": "OIDC_APP_TYPE_USER_AGENT",
+        "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
+        "devMode": True,
+        "loginVersion": {"loginV2": {}},
+    }
+    if app is None:
+        result = call("POST", apps + "/oidc", {"name": APP, **wanted})
+        if not result.get("clientId"):
+            raise ProvisionError("provider did not return an OIDC client identifier")
+        # Read back the projected configuration; no blind retry of creation.
+        for _ in range(30):
+            app = named(apps + "/_search", APP)
+            if app:
+                break
+            time.sleep(1)
+    if not app or app.get("state") != "APP_STATE_ACTIVE":
+        raise ProvisionError("OIDC application is not active or visible")
+    cfg = app.get("oidcConfig", {})
+    # Check the exact redirect, flow, client authentication and development policy.
+    for key in ("redirectUris", "responseTypes", "grantTypes", "appType", "authMethodType", "devMode"):
+        if cfg.get(key) != wanted[key]:
+            raise ProvisionError("existing OIDC configuration differs: " + key)
+    client_id = cfg.get("clientId", "")
+    if not re.fullmatch(r"[A-Za-z0-9@._-]{1,200}", client_id):
+        raise ProvisionError("invalid provider-generated OIDC client ID")
+    write_secret("zitadel-client-id", client_id)
+    print("Verified local HealthOS OIDC application configuration.")
+
+
+def fixture():
+    if (SECRET / "zitadel-test-credentials.json").exists():
+        raise ProvisionError("synthetic fixture file exists; clean it before creating another")
+    org = call("GET", "/management/v1/orgs/me").get("org", {})
+    if org.get("name") != "HealthOS Development" or not org.get("id"):
+        raise ProvisionError("unexpected development organization")
+    user_id = str(uuid.uuid4())
+    username = "healthos-e2e-" + uuid.uuid4().hex
+    email = username + "@example.invalid"
+    password = "Ha1!" + secrets.token_hex(24)
+    # Retain only this generated fixture identity for deterministic cleanup.
+    write_secret("zitadel-test-credentials.json", json.dumps({"user_id": user_id, "username": username, "email": email, "password": password}))
+    result = call("POST", "/v2/users/human", {"userId": user_id, "username": username, "organization": {"orgId": org["id"]}, "profile": {"givenName": "Synthetic", "familyName": "HealthOS"}, "email": {"email": email, "isVerified": True}, "password": {"password": password, "changeRequired": False}})
+    if result.get("userId") != user_id:
+        raise ProvisionError("synthetic user creation returned unexpected ID")
+    print("Created an isolated synthetic identity fixture.")
+
+
+def cleanup():
+    path = SECRET / "zitadel-test-credentials.json"
+    if not path.exists():
+        return
+    info = json.loads(read_secret(path.name))
+    uid = str(uuid.UUID(info["user_id"]))
+    if not re.fullmatch(r"healthos-e2e-[a-f0-9]{32}@example\.invalid", info.get("email", "")):
+        raise ProvisionError("refusing non-synthetic identity cleanup")
+    user = call("GET", "/v2/users/" + uid).get("user", {})
+    if user.get("human", {}).get("email", {}).get("email") != info["email"]:
+        raise ProvisionError("refusing cleanup of unverified synthetic fixture")
+    call("DELETE", "/v2/users/" + uid)
+    path.unlink()
+    print("Removed synthetic provider fixture.")
+
+
+if __name__ == "__main__":
+    try:
+        if not SECRET.is_dir() or SECRET.is_symlink():
+            raise ProvisionError("local secret directory unavailable")
+        commands = {"application": application, "fixture": fixture, "cleanup": cleanup}
+        if len(sys.argv) != 2 or sys.argv[1] not in commands:
+            raise ProvisionError("expected application, fixture, or cleanup")
+        commands[sys.argv[1]]()
+    except (ProvisionError, OSError, KeyError, ValueError) as exc:
+        # Never print raw HTTP responses, secret-bearing config or tracebacks.
+        print(str(exc) if isinstance(exc, ProvisionError) else "local provisioning failed", file=sys.stderr)
+        sys.exit(1)
