@@ -100,3 +100,20 @@ func TestRouterComposesMultipleModuleRegistrars(t *testing.T) {
 		}
 	}
 }
+
+func TestPanicRecoveryHidesPrivateDetails(t *testing.T) {
+	var requestID string
+	handler := NewWithPanicObserver(nil, func(ctx context.Context) {
+		requestID = RequestID(ctx)
+	}, func(r chi.Router) {
+		r.Get("/panic", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Set-Cookie", "private=secret")
+			panic("private panic details")
+		})
+	})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/panic", nil))
+	if w.Code != http.StatusInternalServerError || requestID == "" || requestID != w.Header().Get(RequestIDHeader) || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("unsafe recovery: %d %s", w.Code, w.Body.String())
+	}
+}

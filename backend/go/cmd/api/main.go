@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	identityhttp "github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/adapters/http"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/adapters/identityprovider"
@@ -101,7 +102,10 @@ func main() {
 			identityRoutes = identityHandler.RegisterRoutes
 		}
 	}
-	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: httpserver.New(ready, identityRoutes), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	handler := httpserver.NewWithPanicObserver(ready, func(ctx context.Context) {
+		logger.Error().Str("request_id", httpserver.RequestID(ctx)).Msg("HTTP handler panic")
+	}, identityRoutes)
+	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)

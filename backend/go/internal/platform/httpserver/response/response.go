@@ -98,8 +98,11 @@ func WriteValidationError(w http.ResponseWriter, r *http.Request, err error) err
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, value any) error {
 	payload, err := json.Marshal(value)
+	var encodeErr error
 	if err != nil {
-		return fmt.Errorf("encode response: %w", err)
+		encodeErr = fmt.Errorf("encode response: %w", err)
+		status = http.StatusInternalServerError
+		payload, _ = json.Marshal(ErrorResponse{Success: false, Message: apperror.CodeInternal.Message(), ErrorCode: string(apperror.CodeInternal)})
 	}
 	payload = append(payload, '\n')
 	w.Header().Set("Content-Type", "application/json")
@@ -107,10 +110,10 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, value any) er
 	w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
 	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
-		return nil
+		return encodeErr
 	}
 	_, err = w.Write(payload)
-	return err
+	return errors.Join(encodeErr, err)
 }
 
 func errorCode(err error) (apperror.Code, int) {

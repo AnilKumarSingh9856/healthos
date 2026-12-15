@@ -166,7 +166,7 @@ func (r *Repository) UpdateUserStatus(ctx context.Context, user domain.User, exp
 		return updated, ErrNotFound
 	}
 	if err == nil && user.Status != domain.AccountActive {
-		_, err = tx.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=$2,revocation_reason=$3 WHERE user_id=$1 AND revoked_at IS NULL`, user.ID, now, "account_"+string(user.Status))
+		_, err = tx.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=GREATEST($2,created_at),revocation_reason=$3 WHERE user_id=$1 AND revoked_at IS NULL`, user.ID, now, "account_"+string(user.Status))
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -189,7 +189,7 @@ func (r *Repository) RevokeIdentity(ctx context.Context, userID, identityID uuid
 		return ErrNotFound
 	}
 	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=$3,revocation_reason='identity_revoked' WHERE user_id=$1 AND user_identity_id=$2 AND revoked_at IS NULL`, userID, identityID, now)
+		_, err = tx.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=GREATEST($3,created_at),revocation_reason='identity_revoked' WHERE user_id=$1 AND user_identity_id=$2 AND revoked_at IS NULL`, userID, identityID, now)
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -353,7 +353,7 @@ func (r *Repository) Sessions(ctx context.Context, userID uuid.UUID, now time.Ti
 }
 
 func (r *Repository) RevokeSession(ctx context.Context, ownerID, sessionID uuid.UUID, now time.Time) (bool, error) {
-	ct, err := r.pool.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=$3,revocation_reason='user_requested' WHERE user_id=$1 AND id=$2 AND revoked_at IS NULL`, ownerID, sessionID, now)
+	ct, err := r.pool.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=GREATEST($3,created_at),revocation_reason='user_requested' WHERE user_id=$1 AND id=$2 AND revoked_at IS NULL`, ownerID, sessionID, now)
 	if err != nil {
 		return false, translateError(err)
 	}
@@ -361,7 +361,7 @@ func (r *Repository) RevokeSession(ctx context.Context, ownerID, sessionID uuid.
 }
 
 func (r *Repository) RevokeByDigest(ctx context.Context, digest [32]byte, now time.Time) error {
-	_, err := r.pool.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=$2,revocation_reason='user_logout' WHERE token_digest=$1 AND revoked_at IS NULL`, digest[:], now)
+	_, err := r.pool.Exec(ctx, `UPDATE healthos.application_sessions SET revoked_at=GREATEST($2,created_at),revocation_reason='user_logout' WHERE token_digest=$1 AND revoked_at IS NULL`, digest[:], now)
 	return translateError(err)
 }
 

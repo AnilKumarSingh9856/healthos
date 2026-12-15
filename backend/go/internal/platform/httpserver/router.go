@@ -26,6 +26,11 @@ func RequestID(ctx context.Context) string {
 
 // New exposes only the standard http.Handler contract. Chi is a transport detail.
 func New(ready Readiness, modules ...RouteRegistrar) http.Handler {
+	return NewWithPanicObserver(ready, nil, modules...)
+}
+
+// NewWithPanicObserver reports only the request context, never a panic value or stack.
+func NewWithPanicObserver(ready Readiness, onPanic func(context.Context), modules ...RouteRegistrar) http.Handler {
 	mux := chi.NewRouter()
 	health := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -60,13 +65,14 @@ func New(ready Readiness, modules ...RouteRegistrar) http.Handler {
 		_ = response.WriteError(w, r, apperror.ErrNotFound)
 	})
 	mux.MethodNotAllowed(MethodNotAllowedHandler(mux))
+	protected := recoverRequest(mux, onPanic)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := uuid.NewString()
 		w.Header().Set(RequestIDHeader, id)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
-		mux.ServeHTTP(w, r.WithContext(ctx))
+		protected.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

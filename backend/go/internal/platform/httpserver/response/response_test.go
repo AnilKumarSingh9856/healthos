@@ -136,3 +136,11 @@ func TestWriteErrorDoesNotWriteAfterCancellation(t *testing.T) {
 		t.Fatal("canceled request should not receive a response")
 	}
 }
+
+func TestUnencodableSuccessReturnsSafeError(t *testing.T) {
+	w := httptest.NewRecorder()
+	err := WriteSuccess(w, httptest.NewRequest(http.MethodGet, "/", nil), http.StatusOK, "loaded", make(chan int))
+	if err == nil || w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "internal_error") || strings.Contains(w.Body.String(), "chan int") {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	platformhttpserver "github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/request"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
@@ -252,13 +252,8 @@ func (field *nullableProfileField) UnmarshalJSON(data []byte) error {
 
 func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 	var req updateProfileRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			h.writeError(w, r, apperror.ErrPayloadTooLarge)
-		} else {
-			h.writeError(w, r, apperror.ErrInvalidRequest)
-		}
+	if err := request.DecodeObject(w, r, maxRequestBodyBytes, &req); err != nil {
+		h.writeError(w, r, err)
 		return
 	}
 	if err := validation.Struct(req); err != nil {
@@ -355,20 +350,6 @@ func profileDTO(p domain.UserProfile) profileResponseDTO {
 	return profileResponseDTO{DisplayName: p.DisplayName, GivenName: p.GivenName, MiddleName: p.MiddleName, FamilyName: p.FamilyName, PreferredName: p.PreferredName, Locale: p.Locale, Timezone: p.Timezone, Email: p.Email, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-	defer r.Body.Close()
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(out); err != nil {
-		return err
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return errors.New("multiple JSON values")
-	}
-	return nil
-}
-
 func safeReturnTo(value string) string {
 	if value == "" {
 		return "/"
@@ -377,7 +358,7 @@ func safeReturnTo(value string) string {
 		return "/"
 	}
 	u, err := url.Parse(value)
-	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(u.Path, "/") {
+	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.ContainsAny(u.Path, "\\\r\n") {
 		return "/"
 	}
 	return value
