@@ -126,7 +126,7 @@ func NewUserIdentity(userID uuid.UUID, issuer, subject string, now time.Time) (U
 	parsed, err := url.Parse(issuer)
 	secure := parsed != nil && parsed.Scheme == "https"
 	loopbackDev := parsed != nil && parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || func() bool { ip := net.ParseIP(parsed.Hostname()); return ip != nil && ip.IsLoopback() }())
-	if err != nil || !secure && !loopbackDev || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || strings.TrimSpace(subject) == "" || utf8.RuneCountInString(issuer) > 2048 || utf8.RuneCountInString(subject) > 512 {
+	if err != nil || !secure && !loopbackDev || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || strings.TrimSpace(subject) == "" || utf8.RuneCountInString(issuer) > 2048 || utf8.RuneCountInString(subject) > 512 {
 		return UserIdentity{}, ErrInvalidIdentity
 	}
 	if userID == uuid.Nil {
@@ -145,6 +145,8 @@ func (i UserIdentity) CanAuthenticate() bool {
 }
 
 type UserProfile struct {
+	OIDCInitialized bool
+
 	UserID        uuid.UUID
 	GivenName     string
 	MiddleName    *string

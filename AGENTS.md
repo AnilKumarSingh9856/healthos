@@ -17,3 +17,10 @@ Follow docs/architecture/decisions/0009-cost-conscious-infrastructure.md. Own bu
 - Propagate `context.Context` through request-driven work and use explicit transaction boundaries. Handle malformed input, missing/invalid identifiers, missing/duplicate records, dependency errors, cancellation, and timeouts deliberately.
 - Use Zerolog with server-generated request correlation IDs and sanitized diagnostic fields. Never expose or log credentials, tokens, patient data, stack traces, raw provider errors, or database details.
 - Test successful and unsuccessful paths, including validation, authorization, dependency failures, concurrency, and transaction rollback. Document shared response envelopes and stable error codes in OpenAPI.
+
+## Idiomatic Go engineering
+- Prefer simple concrete structs, small consumer-owned interfaces, constructor injection, composition, explicit effects and standard-library primitives. Apply DRY to duplicated responsibilities, KISS/YAGNI to avoid speculative abstractions, and SOLID pragmatically. Do not copy Python ORM or inheritance patterns.
+- Share expensive process-owned resources by configuration in the composition root (pools, HTTP/Kafka clients, logger, validator); avoid mutable global singleton managers and DI frameworks. Close owned resources explicitly. Immutable package-level helpers are acceptable.
+- Keep typed business constants and lifecycle rules with their domain. Use shared packages only for genuinely domain-independent primitives with real consumers; do not add generic repositories, universal base entities or a miscellaneous utils package. Prefer focused files when cohesion warrants a split.
+- Use explicit transactions, consistent lock order, atomic compare-and-swap, and dedicated transport DTOs. Reuse existing response and error contracts. Never embed universal soft-delete or audit fields without domain requirements.
+- Required integration suites must not silently skip. Test migrations from populated prior schemas as well as fresh databases; distinguish reported, executed and pending evidence. Keep production/security/recovery gates separate.

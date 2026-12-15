@@ -127,6 +127,10 @@ func (f *fakeRepository) UpdateProfile(_ context.Context, p domain.UserProfile) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	current := f.profiles[p.UserID]
+	if current.OIDCInitialized {
+		return current, nil
+	}
+	current.OIDCInitialized = true
 	if current.DisplayName == "" {
 		current.DisplayName = p.DisplayName
 	}
@@ -172,6 +176,7 @@ func (f *fakeRepository) UpdateEditableProfile(_ context.Context, userID uuid.UU
 	if patch.Timezone != nil {
 		profile.Timezone = *patch.Timezone
 	}
+	profile.OIDCInitialized = true
 	profile.UpdatedAt = updatedAt
 	profile.Version++
 	f.profiles[userID] = profile
@@ -453,5 +458,27 @@ func TestExpiredSessionCannotAuthenticate(t *testing.T) {
 	f.mu.Unlock()
 	if _, _, _, err := s.Authenticate(context.Background(), credential.Token); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("expired session authenticated: %v", err)
+	}
+}
+
+func TestExplicitlyClearedNamesSurviveSignIn(t *testing.T) {
+	f := newFake()
+	s := NewService(f, f, f, time.Hour)
+	ctx := context.Background()
+	verified := VerifiedIdentity{Issuer: "https://issuer.example", Subject: "clear-name", DisplayName: "Provider", FamilyName: "Family"}
+	first, err := s.SignIn(ctx, verified, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	if _, err := s.UpdateProfile(ctx, first.Session.UserID, ProfilePatch{DisplayName: &empty, FamilyName: NullableStringPatch{Set: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SignIn(ctx, verified, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := f.Profile(ctx, first.Session.UserID)
+	if err != nil || profile.FamilyName != nil || profile.DisplayName != "" {
+		t.Fatal("provider login repopulated explicitly cleared names")
 	}
 }

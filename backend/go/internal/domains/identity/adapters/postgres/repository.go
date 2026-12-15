@@ -8,6 +8,7 @@ import (
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/database"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
@@ -18,7 +19,6 @@ import (
 
 var ErrNotFound = apperror.ErrNotFound
 
-const transactionRollbackTimeout = 3 * time.Second
 const publicIDCollisionRetries = 3
 
 var errPublicIDCollision = errors.New("public identifier collision")
@@ -52,16 +52,30 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 	if err != nil {
 		return user, identity, translateError(err)
 	}
-	defer func() { _ = rollbackTransaction(tx) }()
-	err = scanIdentity(tx.QueryRow(ctx, `SELECT i.id,i.user_id,i.issuer,i.subject,i.email,i.email_verified,i.status,i.linked_at,i.last_used_at,i.revoked_at,i.created_at,i.updated_at,u.id,u.public_id,u.status,u.status_changed_at,u.last_login_at,u.created_at,u.updated_at,u.closed_at,u.version FROM healthos.user_identities i JOIN healthos.users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2 FOR UPDATE OF i,u`, candidate.Issuer, candidate.Subject), &identity, &user)
+	defer func() { _ = database.Rollback(tx) }()
+	// Lock the account before its identity, consistently with session creation.
+	var ownerID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT user_id FROM healthos.user_identities WHERE issuer=$1 AND subject=$2`, candidate.Issuer, candidate.Subject).Scan(&ownerID)
+	if err == nil {
+		var status domain.AccountStatus
+		err = tx.QueryRow(ctx, `SELECT status FROM healthos.users WHERE id=$1 FOR UPDATE`, ownerID).Scan(&status)
+		if err != nil {
+			return user, identity, translateError(err)
+		}
+		if status != domain.AccountActive {
+			return user, identity, domain.ErrInactiveUser
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return user, identity, translateError(err)
+	}
+	err = scanIdentity(tx.QueryRow(ctx, `SELECT i.id,i.user_id,i.issuer,i.subject,i.email,i.email_verified,i.status,i.linked_at,i.last_used_at,i.revoked_at,i.created_at,i.updated_at,u.id,u.public_id,u.status,u.status_changed_at,u.last_login_at,u.created_at,u.updated_at,u.closed_at,u.version FROM healthos.user_identities i JOIN healthos.users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2 FOR UPDATE OF i`, candidate.Issuer, candidate.Subject), &identity, &user)
 	if err == nil {
 		if !identity.CanAuthenticate() {
 			return user, identity, domain.ErrRevokedIdentity
 		}
 		if candidate.EmailVerified && candidate.Email != "" {
 			identity.Email, identity.EmailVerified, identity.UpdatedAt = candidate.Email, true, now
-			identity.LastUsedAt = &now
-			_, err = tx.Exec(ctx, `UPDATE healthos.user_identities SET email=$2,email_verified=true,last_used_at=$3,updated_at=$3 WHERE id=$1`, identity.ID, identity.Email, now)
+			_, err = tx.Exec(ctx, `UPDATE healthos.user_identities SET email=$2,email_verified=true,updated_at=$3 WHERE id=$1`, identity.ID, identity.Email, now)
 			if err == nil {
 				var tag pgconn.CommandTag
 				tag, err = tx.Exec(ctx, `UPDATE healthos.user_profiles SET email=$2,updated_at=$3,version=version+1 WHERE user_id=$1`, identity.UserID, identity.Email, now)
@@ -72,13 +86,6 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 			if err == nil {
 				err = insertVerifiedContact(ctx, tx, identity, now)
 			}
-		} else {
-			identity.LastUsedAt = &now
-			_, err = tx.Exec(ctx, `UPDATE healthos.user_identities SET last_used_at=$2 WHERE id=$1`, identity.ID, now)
-		}
-		if err == nil {
-			user.LastLoginAt, user.UpdatedAt = &now, now
-			_, err = tx.Exec(ctx, `UPDATE healthos.users SET last_login_at=$2,updated_at=$2 WHERE id=$1`, user.ID, now)
 		}
 		if err == nil {
 			err = tx.Commit(ctx)
@@ -94,11 +101,10 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 	identity.Issuer, identity.Subject = candidate.Issuer, candidate.Subject
 	identity.Email, identity.EmailVerified = candidate.Email, candidate.EmailVerified
 	identity.Status, identity.LinkedAt = domain.IdentityActive, now
-	identity.LastUsedAt, identity.CreatedAt, identity.UpdatedAt = &now, now, now
-	user.LastLoginAt = &now
-	_, err = tx.Exec(ctx, `INSERT INTO healthos.users(id,public_id,status,status_changed_at,last_login_at,created_at,updated_at,version) VALUES($1,$2,$3,$4,$5,$4,$4,1)`, user.ID, user.PublicID, user.Status, now, now)
+	identity.CreatedAt, identity.UpdatedAt = now, now
+	_, err = tx.Exec(ctx, `INSERT INTO healthos.users(id,public_id,status,status_changed_at,last_login_at,created_at,updated_at,version) VALUES($1,$2,$3,$4,NULL,$4,$4,1)`, user.ID, user.PublicID, user.Status, now)
 	if err == nil {
-		_, err = tx.Exec(ctx, `INSERT INTO healthos.user_identities(id,user_id,issuer,subject,email,email_verified,status,linked_at,last_used_at,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,'active',$7,$7,$7,$7)`, identity.ID, identity.UserID, identity.Issuer, identity.Subject, identity.Email, identity.EmailVerified, now)
+		_, err = tx.Exec(ctx, `INSERT INTO healthos.user_identities(id,user_id,issuer,subject,email,email_verified,status,linked_at,last_used_at,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,'active',$7,NULL,$7,$7)`, identity.ID, identity.UserID, identity.Issuer, identity.Subject, identity.Email, identity.EmailVerified, now)
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `INSERT INTO healthos.user_profiles(user_id,email,created_at,updated_at) VALUES($1,$2,$3,$3)`, user.ID, verifiedEmail(identity), now)
@@ -112,13 +118,13 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_public_id_unique" {
-			if rollbackErr := rollbackTransaction(tx); rollbackErr != nil {
+			if rollbackErr := database.Rollback(tx); rollbackErr != nil {
 				return user, identity, translateError(rollbackErr)
 			}
 			return user, identity, errPublicIDCollision
 		}
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "user_identities_issuer_subject_unique" {
-			if rollbackErr := rollbackTransaction(tx); rollbackErr != nil {
+			if rollbackErr := database.Rollback(tx); rollbackErr != nil {
 				return user, identity, translateError(rollbackErr)
 			}
 			return r.lookupIdentity(ctx, candidate.Issuer, candidate.Subject)
@@ -127,16 +133,6 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 	}
 	user.CreatedAt, user.UpdatedAt = now, now
 	return user, identity, nil
-}
-
-func rollbackTransaction(tx pgx.Tx) error {
-	cleanup, cancel := context.WithTimeout(context.Background(), transactionRollbackTimeout)
-	defer cancel()
-	err := tx.Rollback(cleanup)
-	if errors.Is(err, pgx.ErrTxClosed) {
-		return nil
-	}
-	return err
 }
 
 func (r *Repository) lookupIdentity(ctx context.Context, issuer, subject string) (domain.User, domain.UserIdentity, error) {
@@ -161,9 +157,9 @@ func (r *Repository) UpdateUserStatus(ctx context.Context, user domain.User, exp
 	if err != nil {
 		return domain.User{}, translateError(err)
 	}
-	defer func() { _ = rollbackTransaction(tx) }()
+	defer func() { _ = database.Rollback(tx) }()
 	var updated domain.User
-	err = tx.QueryRow(ctx, `UPDATE healthos.users SET status=$2,status_changed_at=$3,last_login_at=$4,updated_at=$3,closed_at=$5,version=version+1 WHERE id=$1 AND version=$6 RETURNING id,public_id,status,status_changed_at,last_login_at,created_at,updated_at,closed_at,version`, user.ID, user.Status, now, user.LastLoginAt, user.ClosedAt, expectedVersion).Scan(&updated.ID, &updated.PublicID, &updated.Status, &updated.StatusChangedAt, &updated.LastLoginAt, &updated.CreatedAt, &updated.UpdatedAt, &updated.ClosedAt, &updated.Version)
+	err = tx.QueryRow(ctx, `UPDATE healthos.users SET status=$2,status_changed_at=$3,updated_at=GREATEST(updated_at,$3),closed_at=$4,version=version+1 WHERE id=$1 AND version=$5 RETURNING id,public_id,status,status_changed_at,last_login_at,created_at,updated_at,closed_at,version`, user.ID, user.Status, now, user.ClosedAt, expectedVersion).Scan(&updated.ID, &updated.PublicID, &updated.Status, &updated.StatusChangedAt, &updated.LastLoginAt, &updated.CreatedAt, &updated.UpdatedAt, &updated.ClosedAt, &updated.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if checkErr := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM healthos.users WHERE id=$1)`, user.ID).Scan(&exists); checkErr != nil {
@@ -188,7 +184,11 @@ func (r *Repository) RevokeIdentity(ctx context.Context, userID, identityID uuid
 	if err != nil {
 		return translateError(err)
 	}
-	defer func() { _ = rollbackTransaction(tx) }()
+	defer func() { _ = database.Rollback(tx) }()
+	var owner uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM healthos.users WHERE id=$1 FOR UPDATE`, userID).Scan(&owner); err != nil {
+		return translateError(err)
+	}
 	result, err := tx.Exec(ctx, `UPDATE healthos.user_identities SET status='revoked',revoked_at=$3,updated_at=$3 WHERE id=$1 AND user_id=$2 AND status='active'`, identityID, userID, now)
 	if err == nil && result.RowsAffected() == 0 {
 		return ErrNotFound
@@ -204,7 +204,7 @@ func (r *Repository) RevokeIdentity(ctx context.Context, userID, identityID uuid
 
 func (r *Repository) Profile(ctx context.Context, id uuid.UUID) (domain.UserProfile, error) {
 	var p domain.UserProfile
-	err := r.pool.QueryRow(ctx, `SELECT user_id,display_name,given_name,middle_name,family_name,preferred_name,locale,timezone,email,created_at,updated_at,version FROM healthos.user_profiles WHERE user_id=$1`, id).Scan(&p.UserID, &p.DisplayName, &p.GivenName, &p.MiddleName, &p.FamilyName, &p.PreferredName, &p.Locale, &p.Timezone, &p.Email, &p.CreatedAt, &p.UpdatedAt, &p.Version)
+	err := r.pool.QueryRow(ctx, `SELECT user_id,display_name,given_name,middle_name,family_name,preferred_name,locale,timezone,email,created_at,updated_at,version,oidc_initialized FROM healthos.user_profiles WHERE user_id=$1`, id).Scan(&p.UserID, &p.DisplayName, &p.GivenName, &p.MiddleName, &p.FamilyName, &p.PreferredName, &p.Locale, &p.Timezone, &p.Email, &p.CreatedAt, &p.UpdatedAt, &p.Version, &p.OIDCInitialized)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -212,11 +212,11 @@ func (r *Repository) Profile(ctx context.Context, id uuid.UUID) (domain.UserProf
 }
 
 func (r *Repository) UpdateProfile(ctx context.Context, p domain.UserProfile) (domain.UserProfile, error) {
-	err := r.pool.QueryRow(ctx, `UPDATE healthos.user_profiles SET display_name=CASE WHEN display_name='' THEN $2 ELSE display_name END,given_name=CASE WHEN given_name='' THEN $3 ELSE given_name END,family_name=CASE WHEN (family_name IS NULL OR family_name='') AND $4 IS NOT NULL THEN $4 ELSE family_name END,updated_at=$5,version=version+1 WHERE user_id=$1 RETURNING display_name,given_name,family_name,email,updated_at,version`, p.UserID, p.DisplayName, p.GivenName, p.FamilyName, p.UpdatedAt).Scan(&p.DisplayName, &p.GivenName, &p.FamilyName, &p.Email, &p.UpdatedAt, &p.Version)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return p, ErrNotFound
+	_, err := r.pool.Exec(ctx, `UPDATE healthos.user_profiles SET display_name=$2,given_name=$3,family_name=$4,oidc_initialized=true,updated_at=$5,version=version+1 WHERE user_id=$1 AND NOT oidc_initialized`, p.UserID, p.DisplayName, p.GivenName, p.FamilyName, p.UpdatedAt)
+	if err != nil {
+		return p, translateError(err)
 	}
-	return p, translateError(err)
+	return r.Profile(ctx, p.UserID)
 }
 
 func (r *Repository) UpdateEditableProfile(ctx context.Context, userID uuid.UUID, patch application.ProfilePatch, updatedAt time.Time) (domain.UserProfile, error) {
@@ -224,7 +224,7 @@ func (r *Repository) UpdateEditableProfile(ctx context.Context, userID uuid.UUID
 	familyName, middleName, preferredName := nullableText(patch.FamilyName.Value), nullableText(patch.MiddleName.Value), nullableText(patch.PreferredName.Value)
 	locale, timezone := nullableText(patch.Locale), nullableText(patch.Timezone)
 	var p domain.UserProfile
-	err := r.pool.QueryRow(ctx, `UPDATE healthos.user_profiles SET display_name=COALESCE($2,display_name),given_name=COALESCE($3,given_name),middle_name=CASE WHEN $4 THEN $5 ELSE middle_name END,family_name=CASE WHEN $6 THEN $7 ELSE family_name END,preferred_name=CASE WHEN $8 THEN $9 ELSE preferred_name END,locale=COALESCE($10,locale),timezone=COALESCE($11,timezone),updated_at=$12,version=version+1 WHERE user_id=$1 AND ($13::bigint IS NULL OR version=$13) RETURNING user_id,display_name,given_name,middle_name,family_name,preferred_name,locale,timezone,email,created_at,updated_at,version`, userID, displayName, givenName, patch.MiddleName.Set, middleName, patch.FamilyName.Set, familyName, patch.PreferredName.Set, preferredName, locale, timezone, updatedAt, patch.ExpectedVersion).Scan(&p.UserID, &p.DisplayName, &p.GivenName, &p.MiddleName, &p.FamilyName, &p.PreferredName, &p.Locale, &p.Timezone, &p.Email, &p.CreatedAt, &p.UpdatedAt, &p.Version)
+	err := r.pool.QueryRow(ctx, `UPDATE healthos.user_profiles SET display_name=COALESCE($2,display_name),given_name=COALESCE($3,given_name),middle_name=CASE WHEN $4 THEN $5 ELSE middle_name END,family_name=CASE WHEN $6 THEN $7 ELSE family_name END,preferred_name=CASE WHEN $8 THEN $9 ELSE preferred_name END,locale=COALESCE($10,locale),timezone=COALESCE($11,timezone),oidc_initialized=true,updated_at=$12,version=version+1 WHERE user_id=$1 AND ($13::bigint IS NULL OR version=$13) RETURNING user_id,display_name,given_name,middle_name,family_name,preferred_name,locale,timezone,email,created_at,updated_at,version,oidc_initialized`, userID, displayName, givenName, patch.MiddleName.Set, middleName, patch.FamilyName.Set, familyName, patch.PreferredName.Set, preferredName, locale, timezone, updatedAt, patch.ExpectedVersion).Scan(&p.UserID, &p.DisplayName, &p.GivenName, &p.MiddleName, &p.FamilyName, &p.PreferredName, &p.Locale, &p.Timezone, &p.Email, &p.CreatedAt, &p.UpdatedAt, &p.Version, &p.OIDCInitialized)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if patch.ExpectedVersion != nil {
 			var exists bool
@@ -254,7 +254,33 @@ func (r *Repository) CreateSession(ctx context.Context, s domain.ApplicationSess
 		ipAddress = *s.IPAddress
 		legacyIP = s.IPAddress.String()
 	}
-	_, err := r.pool.Exec(ctx, `INSERT INTO healthos.application_sessions(id,user_id,user_identity_id,token_digest,created_at,expires_at,last_seen_at,user_agent,ip_address,ip_address_inet) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, s.ID, s.UserID, s.UserIdentityID, digest[:], s.CreatedAt, s.ExpiresAt, s.LastSeenAt, s.UserAgent, legacyIP, ipAddress)
+	err := database.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var status domain.AccountStatus
+		if err := tx.QueryRow(ctx, `SELECT status FROM healthos.users WHERE id=$1 FOR UPDATE`, s.UserID).Scan(&status); err != nil {
+			return err
+		}
+		if status != domain.AccountActive {
+			return domain.ErrInactiveUser
+		}
+		var identityStatus domain.IdentityStatus
+		if err := tx.QueryRow(ctx, `SELECT status FROM healthos.user_identities WHERE id=$1 AND user_id=$2 FOR UPDATE`, s.UserIdentityID, s.UserID).Scan(&identityStatus); err != nil {
+			return err
+		}
+		if identityStatus != domain.IdentityActive {
+			return domain.ErrRevokedIdentity
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO healthos.application_sessions(id,user_id,user_identity_id,token_digest,created_at,expires_at,last_seen_at,user_agent,ip_address,ip_address_inet) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, s.ID, s.UserID, s.UserIdentityID, digest[:], s.CreatedAt, s.ExpiresAt, s.LastSeenAt, s.UserAgent, legacyIP, ipAddress); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE healthos.users SET last_login_at=GREATEST(last_login_at,$2),updated_at=GREATEST(updated_at,$2) WHERE id=$1`, s.UserID, s.CreatedAt); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE healthos.user_identities SET last_used_at=GREATEST(last_used_at,$2) WHERE id=$1`, s.UserIdentityID, s.CreatedAt)
+		return err
+	})
+	if errors.Is(err, domain.ErrInactiveUser) || errors.Is(err, domain.ErrRevokedIdentity) {
+		return err
+	}
 	return translateError(err)
 }
 
@@ -264,9 +290,9 @@ func (r *Repository) SessionByDigest(ctx context.Context, digest [32]byte, now t
 	if err != nil {
 		return s, translateError(err)
 	}
-	defer func() { _ = rollbackTransaction(tx) }()
+	defer func() { _ = database.Rollback(tx) }()
 	var userID, identityID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT user_id,user_identity_id FROM healthos.application_sessions WHERE token_digest=$1`, digest[:]).Scan(&userID, &identityID)
+	err = tx.QueryRow(ctx, `SELECT user_id,user_identity_id FROM healthos.application_sessions WHERE token_digest=$1 AND revoked_at IS NULL AND expires_at>$2 AND user_identity_id IS NOT NULL`, digest[:], now).Scan(&userID, &identityID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -275,19 +301,25 @@ func (r *Repository) SessionByDigest(ctx context.Context, digest [32]byte, now t
 	}
 	var accountStatus domain.AccountStatus
 	err = tx.QueryRow(ctx, `SELECT status FROM healthos.users WHERE id=$1 FOR SHARE`, userID).Scan(&accountStatus)
-	if errors.Is(err, pgx.ErrNoRows) || accountStatus != domain.AccountActive {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
 	if err != nil {
 		return s, translateError(err)
+	}
+	if accountStatus != domain.AccountActive {
+		return s, ErrNotFound
 	}
 	var identityStatus domain.IdentityStatus
 	err = tx.QueryRow(ctx, `SELECT status FROM healthos.user_identities WHERE id=$1 AND user_id=$2 FOR SHARE`, identityID, userID).Scan(&identityStatus)
-	if errors.Is(err, pgx.ErrNoRows) || identityStatus != domain.IdentityActive {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
 	if err != nil {
 		return s, translateError(err)
+	}
+	if identityStatus != domain.IdentityActive {
+		return s, ErrNotFound
 	}
 	err = tx.QueryRow(ctx, `SELECT id,user_id,user_identity_id,created_at,last_seen_at,expires_at,revoked_at,revocation_reason,user_agent,ip_address_inet FROM healthos.application_sessions WHERE token_digest=$1 AND revoked_at IS NULL AND expires_at>$2 FOR UPDATE`, digest[:], now).Scan(&s.ID, &s.UserID, &s.UserIdentityID, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt, &s.RevocationReason, &s.UserAgent, &s.IPAddress)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -309,7 +341,7 @@ func (r *Repository) SessionByDigest(ctx context.Context, digest [32]byte, now t
 }
 
 func (r *Repository) Sessions(ctx context.Context, userID uuid.UUID, now time.Time) ([]domain.ApplicationSession, error) {
-	rows, err := r.pool.Query(ctx, `SELECT s.id,s.user_id,s.user_identity_id,s.created_at,s.last_seen_at,s.expires_at,s.revoked_at,s.revocation_reason,s.user_agent,s.ip_address FROM healthos.application_sessions s JOIN healthos.user_identities i ON i.id=s.user_identity_id AND i.user_id=s.user_id WHERE s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>$2 AND i.status='active' ORDER BY s.created_at DESC`, userID, now)
+	rows, err := r.pool.Query(ctx, `SELECT s.id,s.user_id,s.user_identity_id,s.created_at,s.last_seen_at,s.expires_at,s.revoked_at,s.revocation_reason,s.user_agent,s.ip_address_inet FROM healthos.application_sessions s JOIN healthos.user_identities i ON i.id=s.user_identity_id AND i.user_id=s.user_id WHERE s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>$2 AND i.status='active' ORDER BY s.created_at DESC`, userID, now)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -380,7 +412,7 @@ func insertVerifiedContact(ctx context.Context, tx pgx.Tx, identity domain.UserI
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO healthos.user_contacts(id,user_id,type,value,normalized_value,is_primary,verified_at,verified_identity_id,created_at,updated_at) VALUES($1,$2,'email',$3,$4,NOT EXISTS(SELECT 1 FROM healthos.user_contacts WHERE user_id=$2 AND type='email' AND is_primary AND revoked_at IS NULL),$5,$6,$5,$5) ON CONFLICT (user_id,type,normalized_value) WHERE revoked_at IS NULL DO NOTHING`, contactID, identity.UserID, identity.Email, normalized, now, identity.ID)
+	_, err = tx.Exec(ctx, `INSERT INTO healthos.user_contacts(id,user_id,type,value,normalized_value,is_primary,verified_at,verified_identity_id,created_at,updated_at) VALUES($1,$2,'email',$3,$4,NOT EXISTS(SELECT 1 FROM healthos.user_contacts WHERE user_id=$2 AND type='email' AND is_primary AND revoked_at IS NULL),$5,$6,$5,$5) ON CONFLICT (user_id,type,normalized_value) WHERE revoked_at IS NULL DO UPDATE SET verified_at=EXCLUDED.verified_at,verified_identity_id=EXCLUDED.verified_identity_id WHERE healthos.user_contacts.verified_at IS NULL`, contactID, identity.UserID, identity.Email, normalized, now, identity.ID)
 	return err
 }
 

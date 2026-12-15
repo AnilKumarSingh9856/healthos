@@ -23,3 +23,9 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Promote to `staging` only by pull request after required verification and explicit approval.
 - Promote to `main` only from staging with explicit live-release approval.
 - Production readiness, security review, recovery evidence, infrastructure/image controls and regulatory/product approvals remain separate gates.
+
+## CORE-01 correction increment
+- Apply the idiomatic Go standards in AGENTS.md incrementally, not as a new foundation redesign.
+- Correct profile initialization/constraints, contact verification, session creation and revocation consistency, and migration upgrade behavior.
+- Preserve the original 0005 migration bytes and accept only the explicitly recorded corrected 0005 variant for new upgrades; 0007 converges both paths. No historical checksum is rewritten.
+- ZITADEL startup, supported application provisioning, actual Login V2 authentication, mandatory live integration evidence and review of private requirements remain acceptance gates. Do not mark this increment complete merely because unit tests pass.

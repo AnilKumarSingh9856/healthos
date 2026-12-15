@@ -88,6 +88,9 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 		identity.Email = verified.Email
 	}
 	user, resolved, err := s.identities.ResolveOrCreate(ctx, identity, now)
+	if errors.Is(err, domain.ErrRevokedIdentity) || errors.Is(err, domain.ErrInactiveUser) {
+		return SessionCredential{}, ErrUnauthenticated
+	}
 	if err != nil {
 		return SessionCredential{}, operationError("resolve_identity", err)
 	}
@@ -104,18 +107,20 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	if resolved.EmailVerified {
 		profile.Email = resolved.Email
 	}
-	profile.GivenName = firstNonEmpty(profile.GivenName, verified.GivenName)
-	if (profile.FamilyName == nil || *profile.FamilyName == "") && verified.FamilyName != "" {
-		familyName := verified.FamilyName
-		profile.FamilyName = &familyName
-	}
-	profile.DisplayName = firstNonEmpty(profile.DisplayName, verified.DisplayName)
-	profile.UpdatedAt = now
-	if err := profile.Validate(); err != nil {
-		return SessionCredential{}, apperror.Wrap(err, apperror.CodeInvalidRequest)
-	}
-	if _, err := s.profiles.UpdateProfile(ctx, profile); err != nil {
-		return SessionCredential{}, operationError("update_profile", err)
+	if !profile.OIDCInitialized {
+		profile.GivenName = firstNonEmpty(profile.GivenName, verified.GivenName)
+		if (profile.FamilyName == nil || *profile.FamilyName == "") && verified.FamilyName != "" {
+			familyName := verified.FamilyName
+			profile.FamilyName = &familyName
+		}
+		profile.DisplayName = firstNonEmpty(profile.DisplayName, verified.DisplayName)
+		profile.UpdatedAt = now
+		if err := profile.Validate(); err != nil {
+			return SessionCredential{}, apperror.Wrap(err, apperror.CodeInvalidRequest)
+		}
+		if _, err := s.profiles.UpdateProfile(ctx, profile); err != nil {
+			return SessionCredential{}, operationError("update_profile", err)
+		}
 	}
 
 	raw := make([]byte, 32)
@@ -134,6 +139,9 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	}
 	session := domain.ApplicationSession{ID: sessionID, UserID: user.ID, UserIdentityID: resolved.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.duration), UserAgent: safeMetadata(userAgent, 512), IPAddress: ipAddress}
 	if err := s.sessions.CreateSession(ctx, session, sha256.Sum256([]byte(token))); err != nil {
+		if errors.Is(err, domain.ErrInactiveUser) || errors.Is(err, domain.ErrRevokedIdentity) {
+			return SessionCredential{}, ErrUnauthenticated
+		}
 		return SessionCredential{}, operationError("create_session", err)
 	}
 	return SessionCredential{Session: session, Token: token}, nil

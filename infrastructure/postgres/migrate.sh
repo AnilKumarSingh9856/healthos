@@ -17,15 +17,22 @@ for plane in control tenant; do
     [[ "$name" =~ ^([0-9]{4})_[a-z0-9_]+\.up\.sql$ ]] || exit 1
     version=$((10#${BASH_REMATCH[1]}))
     hash=$(sha256sum "$file" | cut -d ' ' -f 1)
+    legacy_hash="$hash"
+    # Only this reviewed version has a forward-compatible corrected variant.
+    # Preserve original applied checksums and apply corrected bytes to new upgrades.
+    if [[ "$plane" == control && "$version" == 5 ]]; then
+      file="/migrations/control/revisions/0005_identity_identifiers.up.sql"
+      hash=$(sha256sum "$file" | cut -d ' ' -f 1)
+    fi
     if [[ "$mode" == --verify ]]; then
       actual=$(db_psql "$role" "$db" "$role" -qAt -c "SELECT checksum FROM healthos.schema_migrations WHERE version=$version")
-      [[ "$actual" == "$hash" ]] || { echo "Missing or changed migration: $plane/$name" >&2; exit 1; }
+      [[ "$actual" == "$hash" || "$actual" == "$legacy_hash" ]] || { echo "Missing or changed migration: $plane/$name" >&2; exit 1; }
       continue
     fi
     # One psql session + transaction per migration, with advisory lock.
     {
       printf '%s\n' 'SELECT pg_advisory_xact_lock(728002);'
-      printf "SELECT EXISTS (SELECT 1 FROM healthos.schema_migrations WHERE version=%s AND checksum IS NOT NULL AND checksum <> '%s') AS mismatch \\gset\n" "$version" "$hash"
+      printf "SELECT EXISTS (SELECT 1 FROM healthos.schema_migrations WHERE version=%s AND checksum IS NOT NULL AND checksum NOT IN ('%s','%s')) AS mismatch \\gset\n" "$version" "$hash" "$legacy_hash"
       printf '%s\n' '\if :mismatch' 'DO $$ BEGIN RAISE EXCEPTION '\''migration checksum mismatch'\''; END $$;' '\endif'
       printf "SELECT EXISTS (SELECT 1 FROM healthos.schema_migrations WHERE version=%s) AS applied \\gset\n" "$version"
       printf '%s\n' '\if :applied'

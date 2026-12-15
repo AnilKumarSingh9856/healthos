@@ -66,13 +66,21 @@ func InTx(ctx context.Context, p *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = tx.Rollback(cleanup)
-	}()
+	defer func() { _ = Rollback(tx) }()
 	if err := fn(tx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Rollback releases a transaction even if its original request was canceled.
+// A committed or already rolled-back transaction needs no further cleanup.
+func Rollback(tx pgx.Tx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := tx.Rollback(ctx)
+	if errors.Is(err, pgx.ErrTxClosed) {
+		return nil
+	}
+	return err
 }
