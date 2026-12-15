@@ -144,3 +144,21 @@ func TestUserInfoVerificationIsBoundToItsEmailClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryStartsFreshProtectedAuthorization(t *testing.T) {
+	tx := &memoryTransactions{values: map[string]application.LoginTransaction{}}
+	c := &Client{oauth: oauthConfigForTest(), transactions: tx, clock: time.Now}
+	raw, id, err := c.BeginRecovery(context.Background(), "/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	stored, ok := tx.values[id]
+	if q.Get("prompt") != "login" || q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" || q.Get("state") == "" || !ok || stored.ReturnTo != "/settings" {
+		t.Fatal("recovery did not start a protected fresh authorization")
+	}
+}

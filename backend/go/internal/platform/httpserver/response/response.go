@@ -130,6 +130,8 @@ func errorCode(err error) (apperror.Code, int) {
 		return apperror.CodeMethodNotAllowed, http.StatusMethodNotAllowed
 	case errors.Is(err, apperror.ErrConflict):
 		return apperror.CodeConflict, http.StatusConflict
+	case errors.Is(err, apperror.ErrRateLimited):
+		return apperror.CodeRateLimited, http.StatusTooManyRequests
 	case errors.Is(err, apperror.ErrPayloadTooLarge):
 		return apperror.CodePayloadTooLarge, http.StatusRequestEntityTooLarge
 	case errors.Is(err, apperror.ErrTimeout), errors.Is(err, context.DeadlineExceeded):

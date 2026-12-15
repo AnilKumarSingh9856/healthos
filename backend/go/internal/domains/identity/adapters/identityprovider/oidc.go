@@ -83,6 +83,12 @@ func (c *Client) Begin(ctx context.Context, returnTo string) (string, string, er
 }
 
 // BeginRegistration delegates registration to the provider's hosted UI.
+// BeginRecovery starts fresh hosted authentication, where the provider
+// offers its password recovery flow. It does not accept an account identifier.
+func (c *Client) BeginRecovery(ctx context.Context, returnTo string) (string, string, error) {
+	return c.begin(ctx, returnTo, oauth2.SetAuthURLParam("prompt", "login"))
+}
+
 func (c *Client) BeginRegistration(ctx context.Context, returnTo string) (string, string, error) {
 	return c.begin(ctx, returnTo, oauth2.SetAuthURLParam("prompt", "create"))
 }

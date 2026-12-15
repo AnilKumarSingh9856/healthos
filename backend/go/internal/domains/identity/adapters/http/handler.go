@@ -14,6 +14,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	platformhttpserver "github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/middleware"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/request"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/security"
@@ -33,16 +34,18 @@ const (
 type OIDCFlow interface {
 	Begin(context.Context, string) (string, string, error)
 	BeginRegistration(context.Context, string) (string, string, error)
+	BeginRecovery(context.Context, string) (string, string, error)
 	AccountSettingsURL() string
 	Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error)
 }
 
 type Handler struct {
-	service   *application.Service
-	oidc      OIDCFlow
-	secure    bool
-	origin    string
-	onFailure func(context.Context, string)
+	service    *application.Service
+	oidc       OIDCFlow
+	secure     bool
+	origin     string
+	onFailure  func(context.Context, string)
+	entryLimit *middleware.EntryLimiter
 }
 
 type principal struct {
@@ -58,7 +61,7 @@ func New(service *application.Service, oidc OIDCFlow, redirectURL string, secure
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, errors.New("invalid OIDC redirect URL")
 	}
-	h := &Handler{service: service, oidc: oidc, secure: secureCookies, origin: u.Scheme + "://" + u.Host}
+	h := &Handler{service: service, oidc: oidc, secure: secureCookies, origin: u.Scheme + "://" + u.Host, entryLimit: middleware.NewEntryLimiter(60, 600, time.Minute)}
 	if len(onFailure) > 0 {
 		h.onFailure = onFailure[0]
 	}
@@ -76,9 +79,13 @@ func (h *Handler) Routes() http.Handler {
 }
 
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.Get("/api/v1/auth/login", h.login)
-	r.Get("/api/v1/auth/register", h.register)
-	r.Get("/api/v1/auth/callback", h.callback)
+	r.Group(func(entry chi.Router) {
+		entry.Use(h.entryLimit.Middleware)
+		entry.Get("/api/v1/auth/login", h.login)
+		entry.Get("/api/v1/auth/register", h.register)
+		entry.Get("/api/v1/auth/recover", h.recoverAccount)
+		entry.Get("/api/v1/auth/callback", h.callback)
+	})
 	r.Group(func(auth chi.Router) {
 		auth.Use(h.Authenticate)
 		auth.Get("/api/v1/me", h.me)
@@ -88,6 +95,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		auth.With(h.RequireSameOrigin).Post("/api/v1/auth/logout-all", h.logoutAll)
 		auth.Get("/api/v1/me/contacts", h.contacts)
 		auth.Get("/api/v1/me/contact-settings", h.contactSettings)
+		auth.Get("/api/v1/me/security-settings", h.contactSettings)
 		auth.Get("/api/v1/me/sessions", h.sessions)
 		auth.Head("/api/v1/me/sessions", h.sessions)
 		auth.With(h.RequireSameOrigin).Delete("/api/v1/me/sessions/{sessionID}", h.revokeSession)
@@ -96,6 +104,10 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	h.beginAuthorization(w, r, h.oidc.Begin)
+}
+
+func (h *Handler) recoverAccount(w http.ResponseWriter, r *http.Request) {
+	h.beginAuthorization(w, r, h.oidc.BeginRecovery)
 }
 
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {

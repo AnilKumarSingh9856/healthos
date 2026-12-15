@@ -143,6 +143,9 @@ func (testOIDC) Begin(context.Context, string) (string, string, error) {
 	return "https://id.example/authorize", strings.Repeat("t", 43), nil
 }
 func (testOIDC) AccountSettingsURL() string { return "https://id.example/ui/console/users/me" }
+func (testOIDC) BeginRecovery(context.Context, string) (string, string, error) {
+	return "https://id.example/authorize?prompt=login", strings.Repeat("t", 43), nil
+}
 func (testOIDC) BeginRegistration(context.Context, string) (string, string, error) {
 	return "https://id.example/authorize?prompt=create", strings.Repeat("t", 43), nil
 }
@@ -515,5 +518,27 @@ func TestContactRoutesRequireAuthenticatedOwner(t *testing.T) {
 		} else if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/ui/console/users/me" {
 			t.Fatal("contact settings did not redirect to the fixed provider URL")
 		}
+	}
+}
+
+func TestRecoveryAndSecuritySettingsRoutes(t *testing.T) {
+	h, _, token := testHandler(t)
+	routes := h.Routes()
+	w := httptest.NewRecorder()
+	routes.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/auth/recover?email=ignored@example.test", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/authorize?prompt=login" {
+		t.Fatal("recovery must not look up an account or expose its existence")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me/security-settings", nil)
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatal("security settings require authentication")
+	}
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	w = httptest.NewRecorder()
+	routes.ServeHTTP(w, req)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/ui/console/users/me" {
+		t.Fatal("security settings must use the configured provider")
 	}
 }

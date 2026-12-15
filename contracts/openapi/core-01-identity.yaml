@@ -27,6 +27,18 @@ paths:
         '503': { $ref: '#/components/responses/Error' }
         '504': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/recover:
+    get:
+      summary: Start fresh hosted authentication for account recovery
+      description: ZITADEL presents its recovery option. No account identifier is accepted by HealthOS and no account-existence response is returned. Rate limited.
+      parameters:
+        - in: query
+          name: return_to
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '302': { description: Redirect to hosted login with prompt=login and a protected OIDC transaction. }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/register:
     get:
       summary: Begin provider-hosted personal account registration
@@ -187,6 +199,15 @@ paths:
                         value: { type: string }
                         is_primary: { type: boolean }
                         verified_at: { type: [string, 'null'], format: date-time }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/me/security-settings:
+    get:
+      summary: Redirect to provider-managed security settings
+      description: Authenticated entry point for password and supported authentication method management. Does not itself change credentials or establish MFA assurance.
+      security: [{ applicationSession: [] }]
+      responses:
+        '302': { description: Fixed provider self-service URL. }
         '401': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/me/contact-settings:
