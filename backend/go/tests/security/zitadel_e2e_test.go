@@ -316,7 +316,7 @@ func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 		t.Fatalf("profile PATCH returned HTTP %d", resp.StatusCode)
 	}
 
-	second := beginSyntheticAuthorization(t, env)
+	second := beginSyntheticAuthorizationAt(t, env, "/api/v1/auth/recover", "login")
 	completeFlow(t, second)
 	profile := readProfile(t, second.client)
 	if profile.Data.ID != first.Data.ID || profile.Data.PublicID != first.Data.PublicID || profile.Data.Profile.FamilyName != nil || profile.Data.Profile.DisplayName != "" {

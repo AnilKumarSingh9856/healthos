@@ -3,6 +3,9 @@
 No credentials are passed on command lines, emitted in errors, or mounted in HealthOS.
 This script intentionally refuses non-local endpoints and does not edit provider tables.
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -61,10 +64,10 @@ def write_secret(name, value):
         tmp.unlink(missing_ok=True)
 
 
-def call(method, path, payload=None):
+def call(method, path, payload=None, credential="zitadel-provision.pat"):
     if not path.startswith("/") or path.startswith("//"):
         raise ProvisionError("invalid provider path")
-    headers = {"Authorization": "Bearer " + read_secret("zitadel-provision.pat"), "Content-Type": "application/json"}
+    headers = {"Authorization": "Bearer " + read_secret(credential), "Content-Type": "application/json"}
     req = urllib.request.Request(ISSUER + path, None if payload is None else json.dumps(payload).encode(), headers, method=method)
     try:
         with OPENER.open(req, timeout=10) as response:
@@ -256,6 +259,101 @@ def verify_phone_fixture():
     print("Provider phone verification passed: wrong code rejected, resend, valid code accepted, replay rejected and replacement verification reset.")
 
 
+def verify_password_fixture():
+    info, user_path = synthetic_fixture()
+    wait_contact(user_path, "email", info["email"], True)
+    password_path = user_path + "/password"
+    code = call("POST", user_path + "/password_reset", {"returnCode": {}}).get("verificationCode")
+    if not isinstance(code, str) or not code or len(code) > 20:
+        raise ProvisionError("missing synthetic recovery code")
+    new_password = "Ha1!" + secrets.token_hex(24)
+
+    def reject(payload, statuses=(400, 401, 403, 404, 412)):
+        try:
+            call("POST", password_path, payload)
+        except ProviderHTTPError as exc:
+            if exc.status in statuses:
+                return
+            raise
+        raise ProvisionError("provider accepted invalid or replayed password proof")
+
+    payload = {"newPassword": {"password": new_password, "changeRequired": False}, "verificationCode": wrong_code(code)}
+    reject(payload)
+    payload["verificationCode"] = code
+    call("POST", password_path, payload)
+    reject({"newPassword": {"password": "Ha1!" + secrets.token_hex(24), "changeRequired": False}, "verificationCode": code})
+
+    next_password = "Ha1!" + secrets.token_hex(24)
+    change = {"newPassword": {"password": next_password, "changeRequired": False}, "currentPassword": info["password"]}
+    reject(change)
+    change["currentPassword"] = new_password
+    call("POST", password_path, change)
+    info["password"] = next_password
+    write_secret("zitadel-test-credentials.json", json.dumps(info))
+    print("Provider password recovery and change passed: wrong proof and replay rejected, reset and current-password change accepted.")
+
+
+def fixture_session(info, checks):
+    # Login service credential is the same isolated credential used by the
+    # existing Go OIDC tests. The provisioning credential is not a login factor.
+    payload = {"checks": {"user": {"userId": info["user_id"]}, **checks}, "lifetime": "60s"}
+    return call("POST", "/v2/sessions", payload, "zitadel-test-login.pat")
+
+
+def delete_fixture_session(session):
+    session_id = session.get("sessionId", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id):
+        raise ProvisionError("invalid synthetic session id")
+    call("DELETE", "/v2/sessions/" + session_id, None, "zitadel-test-login.pat")
+
+
+def verify_mfa_fixture():
+    info, user_path = synthetic_fixture()
+    wait_contact(user_path, "email", info["email"], True)
+    path = user_path + "/totp"
+    registration = call("POST", path, {})
+    secret = registration.get("secret", "")
+    if not re.fullmatch(r"[A-Z2-7]{16,128}", secret):
+        raise ProvisionError("missing synthetic authenticator secret")
+
+    def code():
+        # Test-only RFC 6238 authenticator for the disposable fixture. Never
+        # persist the secret or use this implementation in application runtime.
+        key = base64.b32decode(secret + "=" * ((-len(secret)) % 8))
+        digest = hmac.new(key, int(time.time() // 30).to_bytes(8, "big"), hashlib.sha1).digest()
+        offset = digest[-1] & 15
+        return str((int.from_bytes(digest[offset:offset + 4], "big") & 0x7fffffff) % 1000000).zfill(6)
+
+    def rejected(callable_test):
+        try:
+            callable_test()
+        except ProviderHTTPError as exc:
+            if exc.status in (400, 401, 403, 412):
+                return
+            raise
+        raise ProvisionError("provider accepted incorrect synthetic authentication proof")
+
+    try:
+        # Avoid a time-boundary race in the two short verification checks.
+        if time.time() % 30 > 25:
+            time.sleep(6)
+        valid = code()
+        rejected(lambda: call("POST", path + "/verify", {"code": wrong_code(valid)}))
+        call("POST", path + "/verify", {"code": valid})
+        password = {"password": {"password": info["password"]}}
+        rejected(lambda: fixture_session(info, {"password": {"password": "incorrect-" + secrets.token_hex(12)}}))
+        # Wait for a fresh TOTP step after enrollment; do not depend on
+        # acceptance of the same TOTP twice.
+        time.sleep(31)
+        valid = code()
+        rejected(lambda: fixture_session(info, {**password, "totp": {"code": wrong_code(valid)}}))
+        session = fixture_session(info, {**password, "totp": {"code": valid}})
+        delete_fixture_session(session)
+        print("Provider TOTP enrollment and authentication passed; incorrect password and authenticator code rejected.")
+    finally:
+        call("DELETE", path)
+
+
 def cleanup():
     path = SECRET / "zitadel-test-credentials.json"
     if not path.exists():
@@ -276,9 +374,9 @@ if __name__ == "__main__":
     try:
         if not SECRET.is_dir() or SECRET.is_symlink():
             raise ProvisionError("local secret directory unavailable")
-        commands = {"application": application, "fixture": fixture, "verify-fixture": verify_fixture, "verify-phone-fixture": verify_phone_fixture, "cleanup": cleanup}
+        commands = {"application": application, "fixture": fixture, "verify-fixture": verify_fixture, "verify-phone-fixture": verify_phone_fixture, "verify-password-fixture": verify_password_fixture, "verify-mfa-fixture": verify_mfa_fixture, "cleanup": cleanup}
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
-            raise ProvisionError("expected application, fixture, verify-fixture, verify-phone-fixture, or cleanup")
+            raise ProvisionError("expected a supported development provisioning or synthetic verification command")
         commands[sys.argv[1]]()
     except (ProvisionError, OSError, KeyError, ValueError) as exc:
         # Never print raw HTTP responses, secret-bearing config or tracebacks.
