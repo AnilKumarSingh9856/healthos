@@ -43,3 +43,5 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Owner deferred further phone verification. Retain f82492f's passing code and test baseline.
 - Hosted recovery/security entry, provider password/TOTP verification, local rate limiting, transactional identity security history and explicit bounded development retention added. See docs/engineering/core-01-security-completion.md.
 - Pending CI, passkeys and external identity linking browser/provider proof, provider-wide revocation propagation, actual email delivery, recovery-code acceptance, production abuse/retention policy and full audit integration. Do not claim full CORE-01 acceptance.
+
+- Back-channel logout implementation and local provider configuration: signed notification, session binding digest, replay-safe tombstone and provider-termination integration test. Await CI. Legacy sessions and full provider-wide credential-recovery revocation remain outstanding.

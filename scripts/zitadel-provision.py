@@ -116,6 +116,7 @@ def application():
         "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
         "devMode": True,
         "loginVersion": {"loginV2": {}},
+        "backChannelLogoutUri": "http://api:8080/api/v1/auth/backchannel-logout",
     }
     if app is None:
         result = call("POST", apps + "/oidc", {"name": APP, **wanted})
@@ -131,7 +132,7 @@ def application():
         raise ProvisionError("OIDC application is not active or visible")
     cfg = app.get("oidcConfig", {})
     # Check the exact redirect, flow, client authentication and development policy.
-    for key in ("redirectUris", "responseTypes", "grantTypes", "appType", "authMethodType", "devMode"):
+    for key in ("redirectUris", "responseTypes", "grantTypes", "appType", "authMethodType", "devMode", "backChannelLogoutUri"):
         if cfg.get(key) != wanted[key]:
             raise ProvisionError("existing OIDC configuration differs: " + key)
     client_id = cfg.get("clientId", "")

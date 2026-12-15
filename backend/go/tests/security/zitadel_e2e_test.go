@@ -82,10 +82,11 @@ func readPrivateFile(t *testing.T, path string) []byte {
 }
 
 type authorizationFlow struct {
-	client      *http.Client
-	callbackURL *url.URL
-	transaction *http.Cookie
-	clientID    string
+	client            *http.Client
+	callbackURL       *url.URL
+	transaction       *http.Cookie
+	clientID          string
+	providerSessionID string
 }
 
 // beginSyntheticAuthorization uses the same documented Session and Callback APIs
@@ -175,7 +176,7 @@ func beginSyntheticAuthorizationAt(t *testing.T, env liveConfig, route, prompt s
 	}
 	for _, cookie := range jar.Cookies(callback) {
 		if cookie.Name == "healthos_oidc_tx" {
-			return authorizationFlow{client: client, callbackURL: callback, transaction: cookie, clientID: clientID}
+			return authorizationFlow{client: client, callbackURL: callback, transaction: cookie, clientID: clientID, providerSessionID: session.ID}
 		}
 	}
 	t.Fatal("authorization transaction cookie is missing")
@@ -359,6 +360,31 @@ func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 	readProfile(t, flow.client)
 	third := beginSyntheticAuthorization(t, env)
 	completeFlow(t, third)
+	readProfile(t, third.client)
+
+	// Terminate a separate provider session through ZITADEL itself. Its
+	// signed asynchronous notification must revoke only that SSO binding.
+	fourth := beginSyntheticAuthorization(t, env)
+	completeFlow(t, fourth)
+	readProfile(t, fourth.client)
+	var terminated map[string]any
+	callLoginAPI(t, fourth.client, env.loginPAT, http.MethodDelete, "/v2/sessions/"+url.PathEscape(fourth.providerSessionID), nil, &terminated)
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		result, err := fourth.client.Get(localAPI + "/api/v1/me")
+		if err != nil {
+			t.Fatal("check upstream session revocation")
+		}
+		_ = result.Body.Close()
+		if result.StatusCode == http.StatusUnauthorized {
+			break
+		}
+		if result.StatusCode != http.StatusOK || time.Now().After(deadline) {
+			t.Fatal("signed provider session termination did not reach HealthOS")
+		}
+		time.Sleep(time.Second)
+	}
+	readProfile(t, flow.client)
 	readProfile(t, third.client)
 
 	logoutAll, err := http.NewRequest(http.MethodPost, localAPI+"/api/v1/auth/logout-all", nil)
