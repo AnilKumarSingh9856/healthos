@@ -292,16 +292,17 @@ func NormalizeContact(kind ContactType, value string) (string, error) {
 }
 
 type ApplicationSession struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	UserIdentityID   uuid.UUID
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
-	RevocationReason *string
-	UserAgent        string
-	IPAddress        *netip.Addr
+	ID                    uuid.UUID
+	UserID                uuid.UUID
+	UserIdentityID        uuid.UUID
+	CreatedAt             time.Time
+	LastSeenAt            time.Time
+	ExpiresAt             time.Time
+	RevokedAt             *time.Time
+	RevocationReason      *string
+	UserAgent             string
+	IPAddress             *netip.Addr
+	ProviderSessionDigest *[32]byte
 }
 
 func (s ApplicationSession) ActiveAt(now time.Time) bool {

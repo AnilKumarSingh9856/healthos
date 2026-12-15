@@ -36,6 +36,7 @@ type OIDCFlow interface {
 	BeginRegistration(context.Context, string) (string, string, error)
 	BeginRecovery(context.Context, string) (string, string, error)
 	AccountSettingsURL() string
+	VerifyLogoutToken(context.Context, string) ([32]byte, error)
 	Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error)
 }
 
@@ -86,6 +87,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		entry.Get("/api/v1/auth/recover", h.recoverAccount)
 		entry.Get("/api/v1/auth/callback", h.callback)
 	})
+	r.Post("/api/v1/auth/backchannel-logout", h.backchannelLogout)
 	r.Group(func(auth chi.Router) {
 		auth.Use(h.Authenticate)
 		auth.Get("/api/v1/me", h.me)

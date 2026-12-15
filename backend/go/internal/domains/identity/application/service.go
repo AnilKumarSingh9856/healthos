@@ -146,6 +146,13 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 		ipAddress = &parsed
 	}
 	session := domain.ApplicationSession{ID: sessionID, UserID: user.ID, UserIdentityID: resolved.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.duration), UserAgent: safeMetadata(userAgent, 512), IPAddress: ipAddress}
+	if verified.ProviderSID != "" {
+		binding, err := domain.ProviderSessionDigest(verified.Issuer, verified.Subject, verified.ProviderSID)
+		if err != nil {
+			return SessionCredential{}, ErrUnauthenticated
+		}
+		session.ProviderSessionDigest = &binding
+	}
 	if err := s.sessions.CreateSession(ctx, session, sha256.Sum256([]byte(token))); err != nil {
 		if errors.Is(err, domain.ErrInactiveUser) || errors.Is(err, domain.ErrRevokedIdentity) {
 			return SessionCredential{}, ErrUnauthenticated

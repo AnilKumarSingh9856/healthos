@@ -735,3 +735,41 @@ func TestPostgresIdentitySecurityHistoryAndRetention(t *testing.T) {
 		t.Fatal("retention removed durable security history")
 	}
 }
+
+func TestPostgresProviderSessionRevocationPreventsReissue(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	service := application.NewService(repo, repo, repo, time.Hour)
+	id := application.VerifiedIdentity{Issuer: "https://provider-logout.synthetic.invalid", Subject: uuid.NewString(), ProviderSID: "first"}
+	first, err := service.SignIn(ctx, id, "", "")
+	if err != nil {
+		t.Fatal("create provider-bound session")
+	}
+	cleanupSyntheticUser(t, cleanupPool, first.Session.UserID)
+	id.ProviderSID = "second"
+	second, err := service.SignIn(ctx, id, "", "")
+	if err != nil {
+		t.Fatal("create independent provider-bound session")
+	}
+	binding, err := domain.ProviderSessionDigest(id.Issuer, id.Subject, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := service.RevokeProviderSession(ctx, binding); err != nil {
+			t.Fatal("provider logout must be idempotent")
+		}
+	}
+	if _, _, _, err := service.Authenticate(ctx, first.Token); !errors.Is(err, application.ErrUnauthenticated) {
+		t.Fatal("terminated provider session remained authenticated")
+	}
+	if _, _, _, err := service.Authenticate(ctx, second.Token); err != nil {
+		t.Fatal("independent provider session was revoked")
+	}
+	id.ProviderSID = "first"
+	if _, err := service.SignIn(ctx, id, "", ""); !errors.Is(err, application.ErrUnauthenticated) {
+		t.Fatal("terminated provider session was reissued")
+	}
+}

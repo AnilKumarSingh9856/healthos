@@ -249,7 +249,23 @@ func (r *Repository) CreateSession(ctx context.Context, s domain.ApplicationSess
 		ipAddress = *s.IPAddress
 		legacyIP = s.IPAddress.String()
 	}
+	var providerDigest []byte
+	if s.ProviderSessionDigest != nil {
+		providerDigest = s.ProviderSessionDigest[:]
+	}
 	err := database.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if providerDigest != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO healthos.provider_session_markers(digest) VALUES($1) ON CONFLICT DO NOTHING`, providerDigest); err != nil {
+				return err
+			}
+			var revoked *time.Time
+			if err := tx.QueryRow(ctx, `SELECT revoked_at FROM healthos.provider_session_markers WHERE digest=$1 FOR UPDATE`, providerDigest).Scan(&revoked); err != nil {
+				return err
+			}
+			if revoked != nil {
+				return apperror.ErrUnauthenticated
+			}
+		}
 		var status domain.AccountStatus
 		if err := tx.QueryRow(ctx, `SELECT status FROM healthos.users WHERE id=$1 FOR UPDATE`, s.UserID).Scan(&status); err != nil {
 			return err
@@ -264,7 +280,7 @@ func (r *Repository) CreateSession(ctx context.Context, s domain.ApplicationSess
 		if identityStatus != domain.IdentityActive {
 			return domain.ErrRevokedIdentity
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO healthos.application_sessions(id,user_id,user_identity_id,token_digest,created_at,expires_at,last_seen_at,user_agent,ip_address,ip_address_inet) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, s.ID, s.UserID, s.UserIdentityID, digest[:], s.CreatedAt, s.ExpiresAt, s.LastSeenAt, s.UserAgent, legacyIP, ipAddress); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO healthos.application_sessions(id,user_id,user_identity_id,token_digest,created_at,expires_at,last_seen_at,user_agent,ip_address,ip_address_inet,provider_session_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, s.ID, s.UserID, s.UserIdentityID, digest[:], s.CreatedAt, s.ExpiresAt, s.LastSeenAt, s.UserAgent, legacyIP, ipAddress, providerDigest); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE healthos.users SET last_login_at=GREATEST(last_login_at,$2),updated_at=GREATEST(updated_at,$2) WHERE id=$1`, s.UserID, s.CreatedAt); err != nil {
@@ -273,7 +289,7 @@ func (r *Repository) CreateSession(ctx context.Context, s domain.ApplicationSess
 		_, err := tx.Exec(ctx, `UPDATE healthos.user_identities SET last_used_at=GREATEST(last_used_at,$2) WHERE id=$1`, s.UserIdentityID, s.CreatedAt)
 		return err
 	})
-	if errors.Is(err, domain.ErrInactiveUser) || errors.Is(err, domain.ErrRevokedIdentity) {
+	if errors.Is(err, domain.ErrInactiveUser) || errors.Is(err, domain.ErrRevokedIdentity) || errors.Is(err, apperror.ErrUnauthenticated) {
 		return err
 	}
 	return translateError(err)

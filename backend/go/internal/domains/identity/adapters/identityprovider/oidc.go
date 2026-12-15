@@ -213,7 +213,7 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 		c.fail(ctx, "claims_conflict")
 		return application.VerifiedIdentity{}, "", ErrInvalidCallback
 	}
-	verified := application.VerifiedIdentity{Issuer: idToken.Issuer, Subject: idToken.Subject, DisplayName: claims.Name, GivenName: claims.GivenName, FamilyName: claims.FamilyName, EmailVerified: claims.EmailVerified, Phone: &phone}
+	verified := application.VerifiedIdentity{Issuer: idToken.Issuer, Subject: idToken.Subject, DisplayName: claims.Name, GivenName: claims.GivenName, FamilyName: claims.FamilyName, EmailVerified: claims.EmailVerified, Phone: &phone, ProviderSID: claims.SessionID}
 	if claims.EmailVerified {
 		verified.Email = claims.Email
 	}
@@ -228,6 +228,7 @@ type identityClaims struct {
 	FamilyName    string `json:"family_name"`
 	PhoneNumber   string `json:"phone_number"`
 	PhoneVerified bool   `json:"phone_number_verified"`
+	SessionID     string `json:"sid"`
 }
 
 // mergeUserInfo only trusts verification attached to the same explicit email

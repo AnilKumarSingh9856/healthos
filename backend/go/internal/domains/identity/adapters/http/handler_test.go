@@ -117,6 +117,12 @@ func (r *testRepo) RevokeSession(_ context.Context, uid, sid uuid.UUID, now time
 	r.session.RevokedAt = &now
 	return true, nil
 }
+func (r *testRepo) RevokeProviderSession(_ context.Context, binding [32]byte, now time.Time) error {
+	if r.session.ProviderSessionDigest != nil && *r.session.ProviderSessionDigest == binding {
+		r.session.RevokedAt = &now
+	}
+	return nil
+}
 func (r *testRepo) RevokeAllSessions(_ context.Context, uid uuid.UUID, now time.Time) error {
 	if r.user.ID == uid {
 		r.session.RevokedAt = &now
@@ -141,6 +147,9 @@ type testOIDC struct{}
 
 func (testOIDC) Begin(context.Context, string) (string, string, error) {
 	return "https://id.example/authorize", strings.Repeat("t", 43), nil
+}
+func (testOIDC) VerifyLogoutToken(context.Context, string) ([32]byte, error) {
+	return [32]byte{}, apperror.ErrUnauthenticated
 }
 func (testOIDC) AccountSettingsURL() string { return "https://id.example/ui/console/users/me" }
 func (testOIDC) BeginRecovery(context.Context, string) (string, string, error) {
@@ -540,5 +549,16 @@ func TestRecoveryAndSecuritySettingsRoutes(t *testing.T) {
 	routes.ServeHTTP(w, req)
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/ui/console/users/me" {
 		t.Fatal("security settings must use the configured provider")
+	}
+}
+
+func TestBackchannelLogoutRejectsUnverifiedToken(t *testing.T) {
+	h, _, _ := testHandler(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/backchannel-logout", strings.NewReader("logout_token=synthetic"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatal("unverified logout token was accepted")
 	}
 }

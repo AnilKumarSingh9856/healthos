@@ -226,6 +226,18 @@ func (f *fakeRepository) RevokeSession(_ context.Context, uid, sid uuid.UUID, no
 	}
 	return false, nil
 }
+func (f *fakeRepository) RevokeProviderSession(_ context.Context, binding [32]byte, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for digest, session := range f.sessions {
+		if session.ProviderSessionDigest != nil && *session.ProviderSessionDigest == binding && session.RevokedAt == nil {
+			session.RevokedAt = &now
+			f.sessions[digest] = session
+		}
+	}
+	return nil
+}
+
 func (f *fakeRepository) RevokeAllSessions(_ context.Context, uid uuid.UUID, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

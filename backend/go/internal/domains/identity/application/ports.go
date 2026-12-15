@@ -47,6 +47,7 @@ type SessionRepository interface {
 	RevokeSession(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error)
 	RevokeByDigest(context.Context, [32]byte, time.Time) error
 	RevokeAllSessions(context.Context, uuid.UUID, time.Time) error
+	RevokeProviderSession(context.Context, [32]byte, time.Time) error
 }
 
 type LoginTransaction struct {
@@ -72,4 +73,5 @@ type VerifiedIdentity struct {
 	GivenName     string
 	FamilyName    string
 	Phone         *domain.PhoneObservation
+	ProviderSID   string
 }
