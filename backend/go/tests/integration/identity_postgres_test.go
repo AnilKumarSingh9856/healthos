@@ -15,6 +15,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/tests/testkit"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -454,9 +455,9 @@ func identityTestDSNs(t *testing.T) (string, string) {
 	t.Helper()
 	runtimeDSN := os.Getenv("HEALTHOS_TEST_CONTROL_DATABASE_URL")
 	cleanupDSN := os.Getenv("HEALTHOS_TEST_CONTROL_CLEANUP_DATABASE_URL")
-	if runtimeDSN == "" || cleanupDSN == "" {
-		t.Skip("set dedicated control_app and control_migrator database URLs for synthetic identity tests")
-	}
+	testkit.RequireLive(t, runtimeDSN != "" && cleanupDSN != "", "set dedicated control_app and control_migrator database URLs for synthetic identity tests")
+	testkit.CheckControlDSN(t, runtimeDSN, "control_app")
+	testkit.CheckControlDSN(t, cleanupDSN, "control_migrator")
 	return runtimeDSN, cleanupDSN
 }
 
@@ -492,4 +493,64 @@ func cleanupSyntheticUser(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) {
 			}
 		}
 	})
+}
+
+func TestPostgresSessionCreationAndContactVerificationCorrections(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	now := time.Now().UTC()
+	candidate, err := domain.NewUserIdentity(uuid.New(), "https://correction.synthetic.invalid/"+uuid.NewString(), uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now)
+	if err != nil {
+		t.Fatal("create correction fixture")
+	}
+	cleanupSyntheticUser(t, cleanupPool, user.ID)
+	if user.LastLoginAt != nil {
+		t.Fatal("identity resolution alone recorded a successful login")
+	}
+	if _, err := cleanupPool.Exec(ctx, `INSERT INTO healthos.user_contacts(id,user_id,type,value,normalized_value,is_primary) VALUES($1,$2,'email','fixture@example.test','fixture@example.test',true)`, uuid.New(), user.ID); err != nil {
+		t.Fatal("create unverified contact fixture")
+	}
+	candidate.Email, candidate.EmailVerified = "fixture@example.test", true
+	if _, _, err := repo.ResolveOrCreate(ctx, candidate, now.Add(time.Second)); err != nil {
+		t.Fatal("synchronize provider verification")
+	}
+	var verifiedIdentity uuid.UUID
+	if err := p.QueryRow(ctx, `SELECT verified_identity_id FROM healthos.user_contacts WHERE user_id=$1 AND normalized_value='fixture@example.test' AND verified_at IS NOT NULL`, user.ID).Scan(&verifiedIdentity); err != nil || verifiedIdentity != identity.ID {
+		t.Fatal("existing unverified contact did not gain trusted verification")
+	}
+	name, display := strings.Repeat("A", 100), strings.Repeat("B", 200)
+	profile, err := repo.Profile(ctx, user.ID)
+	if err != nil {
+		t.Fatal("load correction profile")
+	}
+	if _, err := repo.UpdateEditableProfile(ctx, user.ID, application.ProfilePatch{GivenName: &name, DisplayName: &display, ExpectedVersion: &profile.Version}, now.Add(2*time.Second)); err != nil {
+		t.Fatal("new profile lengths were rejected by persistence")
+	}
+	session := domain.ApplicationSession{ID: uuid.New(), UserID: user.ID, UserIdentityID: identity.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
+	digest := sha256.Sum256([]byte(uuid.NewString()))
+	if err := repo.CreateSession(ctx, session, digest); err != nil {
+		t.Fatal("create valid identity-bound session")
+	}
+	stored, err := repo.User(ctx, user.ID)
+	if err != nil || stored.LastLoginAt == nil {
+		t.Fatal("successful session creation did not record login")
+	}
+	items, err := repo.Sessions(ctx, user.ID, now)
+	if err != nil || len(items) != 1 || items[0].IPAddress != nil {
+		t.Fatal("list session with absent IP")
+	}
+	if err := repo.RevokeIdentity(ctx, user.ID, identity.ID, now.Add(time.Minute)); err != nil {
+		t.Fatal("revoke identity")
+	}
+	session.ID = uuid.New()
+	digest = sha256.Sum256([]byte(uuid.NewString()))
+	if err := repo.CreateSession(ctx, session, digest); !errors.Is(err, domain.ErrRevokedIdentity) {
+		t.Fatal("revoked identity created an application session")
+	}
 }

@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 25
     env:
       GOTOOLCHAIN: local
+      COMPOSE_FILE: compose.yaml:infrastructure/ci/compose.yaml
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -42,7 +43,7 @@ jobs:
           docker compose build
       - name: Database and event integration
         run: |
-          make db-verify
+          bash scripts/ci-identity-upgrade.sh
           docker compose restart postgres
           make db-check-existing
           make kafka-verify
@@ -51,6 +52,7 @@ jobs:
           make idp-verify
           curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/healthz
           curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/readyz
+          bash scripts/identity-verify.sh
       - name: Dependency lock gate
         if: always()
         working-directory: backend/go

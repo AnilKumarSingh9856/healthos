@@ -7,10 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -21,23 +18,9 @@ import (
 )
 
 func TestZitadelOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
-	base := strings.TrimRight(os.Getenv("HEALTHOS_E2E_API_BASE"), "/")
-	issuer := os.Getenv("HEALTHOS_E2E_OIDC_ISSUER")
-	credentialFile := os.Getenv("HEALTHOS_E2E_IDENTITY_CREDENTIAL_FILE")
-	runtimeDSN := os.Getenv("HEALTHOS_TEST_CONTROL_DATABASE_URL")
-	cleanupDSN := os.Getenv("HEALTHOS_TEST_CONTROL_CLEANUP_DATABASE_URL")
-	if base == "" || issuer == "" || credentialFile == "" || runtimeDSN == "" || cleanupDSN == "" {
-		t.Skip("set the synthetic API, issuer, credentials, control_app, and control_migrator environments for ZITADEL verification")
-	}
-
-	var credentials struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	data, err := os.ReadFile(credentialFile)
-	if err != nil || json.Unmarshal(data, &credentials) != nil || credentials.Username == "" || credentials.Password == "" {
-		t.Fatal("read valid local synthetic identity credentials")
-	}
+	env := liveEnvironment(t)
+	issuer := localIssuer
+	runtimeDSN, cleanupDSN := env.runtimeDSN, env.cleanupDSN
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -52,66 +35,8 @@ func TestZitadelOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
 	}
 	t.Cleanup(func() { cleanupPool.Close() })
 
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal("create local browser cookie jar")
-	}
-	api, err := url.Parse(base)
-	if err != nil {
-		t.Fatal("parse local API address")
-	}
-	client := &http.Client{
-		Jar:     jar,
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(request *http.Request, _ []*http.Request) error {
-			if request.URL.Host == api.Host && request.URL.Path == "/api/v1/auth/callback" {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
-	}
-	resp, err := client.Get(base + "/api/v1/auth/login?return_to=%2F")
-	if err != nil {
-		t.Fatal("start local synthetic authorization flow")
-	}
-	page, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	_ = resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(resp.Request.URL.Path, "/oauth/v2/authorize") {
-		t.Fatal("authorization flow did not reach the local ZITADEL login page")
-	}
-	clientID := resp.Request.URL.Query().Get("client_id")
-	form, err := loginForm(page)
-	if err != nil {
-		t.Fatal("parse local ZITADEL login form")
-	}
-	form.values.Set("username", credentials.Username)
-	form.values.Set("password", credentials.Password)
-	loginRequest, err := http.NewRequest(http.MethodPost, form.action, strings.NewReader(form.values.Encode()))
-	if err != nil {
-		t.Fatal("prepare synthetic ZITADEL login")
-	}
-	loginRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err = client.Do(loginRequest)
-	if err != nil {
-		t.Fatal("submit synthetic ZITADEL login")
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2<<20))
-	_ = resp.Body.Close()
-	callbackURL, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || callbackURL.Host != api.Host || callbackURL.Path != "/api/v1/auth/callback" {
-		t.Fatal("ZITADEL did not return to the registered local callback")
-	}
-
-	var transactionCookie *http.Cookie
-	for _, cookie := range jar.Cookies(callbackURL) {
-		if cookie.Name == "healthos_oidc_tx" {
-			transactionCookie = cookie
-			break
-		}
-	}
-	if transactionCookie == nil {
-		t.Fatal("authorization transaction cookie is missing")
-	}
+	flow := beginSyntheticAuthorization(t, env)
+	callbackURL, transactionCookie, clientID := flow.callbackURL, flow.transaction, flow.clientID
 	digest := sha256.Sum256([]byte(transactionCookie.Value))
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -136,9 +61,11 @@ func TestZitadelOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
 	redirectURL := *callbackURL
 	redirectURL.RawQuery = ""
 	redirectURL.Fragment = ""
+	endpoint := provider.Endpoint()
+	endpoint.AuthStyle = oauth2.AuthStyleInParams
 	oauth := oauth2.Config{
 		ClientID:    clientID,
-		Endpoint:    provider.Endpoint(),
+		Endpoint:    endpoint,
 		RedirectURL: redirectURL.String(),
 		Scopes:      []string{oidc.ScopeOpenID, "profile", "email"},
 	}
@@ -155,7 +82,7 @@ func TestZitadelOIDCTokenVerifierRejectsInvalidTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal("real ZITADEL ID token failed issuer, audience, signature, or expiry verification")
 	}
-	if verified.Issuer != issuer || verified.Nonce != nonce {
+	if verified.Issuer != issuer || verified.Nonce != nonce || verified.Subject != env.credentials.UserID {
 		t.Fatal("verified ID token did not match the configured issuer and stored nonce")
 	}
 	discoveryResponse, err := http.Get(issuer + "/.well-known/openid-configuration")
@@ -218,18 +145,8 @@ func corruptJWTSignature(raw string) string {
 }
 
 func TestZitadelCallbackRejectsNonceMismatch(t *testing.T) {
-	base := strings.TrimRight(os.Getenv("HEALTHOS_E2E_API_BASE"), "/")
-	credentialFile := os.Getenv("HEALTHOS_E2E_IDENTITY_CREDENTIAL_FILE")
-	runtimeDSN := os.Getenv("HEALTHOS_TEST_CONTROL_DATABASE_URL")
-	cleanupDSN := os.Getenv("HEALTHOS_TEST_CONTROL_CLEANUP_DATABASE_URL")
-	if base == "" || credentialFile == "" || runtimeDSN == "" || cleanupDSN == "" {
-		t.Skip("set the synthetic API, credentials, control_app, and control_migrator environments for the ZITADEL callback test")
-	}
-	var credentials syntheticCredentials
-	data, err := os.ReadFile(credentialFile)
-	if err != nil || json.Unmarshal(data, &credentials) != nil || credentials.Username == "" || credentials.Password == "" {
-		t.Fatal("read valid local synthetic identity credentials")
-	}
+	env := liveEnvironment(t)
+	cleanupDSN := env.cleanupDSN
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, cleanupDSN)
@@ -238,7 +155,8 @@ func TestZitadelCallbackRejectsNonceMismatch(t *testing.T) {
 	}
 	defer pool.Close()
 
-	client, callbackURL, transactionCookie := beginSyntheticAuthorization(t, base, credentials)
+	flow := beginSyntheticAuthorization(t, env)
+	client, callbackURL, transactionCookie := flow.client, flow.callbackURL, flow.transaction
 	digest := sha256.Sum256([]byte(transactionCookie.Value))
 	tag, err := pool.Exec(ctx, `UPDATE healthos.oidc_login_transactions SET nonce=$2 WHERE id_digest=$1`, digest[:], strings.Repeat("x", 43))
 	if err != nil || tag.RowsAffected() != 1 {
@@ -255,61 +173,3 @@ func TestZitadelCallbackRejectsNonceMismatch(t *testing.T) {
 	}
 }
 
-func beginSyntheticAuthorization(t *testing.T, base string, credentials syntheticCredentials) (*http.Client, *url.URL, *http.Cookie) {
-	t.Helper()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal("create local browser cookie jar")
-	}
-	api, err := url.Parse(base)
-	if err != nil {
-		t.Fatal("parse local API address")
-	}
-	client := &http.Client{
-		Jar:     jar,
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(request *http.Request, _ []*http.Request) error {
-			if request.URL.Host == api.Host && request.URL.Path == "/api/v1/auth/callback" {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
-	}
-	resp, err := client.Get(base + "/api/v1/auth/login?return_to=%2F")
-	if err != nil {
-		t.Fatal("start local synthetic authorization flow")
-	}
-	page, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	_ = resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(resp.Request.URL.Path, "/oauth/v2/authorize") {
-		t.Fatal("authorization flow did not reach the local ZITADEL login page")
-	}
-	form, err := loginForm(page)
-	if err != nil {
-		t.Fatal("parse local ZITADEL login form")
-	}
-	form.values.Set("username", credentials.Username)
-	form.values.Set("password", credentials.Password)
-	loginRequest, err := http.NewRequest(http.MethodPost, form.action, strings.NewReader(form.values.Encode()))
-	if err != nil {
-		t.Fatal("prepare synthetic ZITADEL login")
-	}
-	loginRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err = client.Do(loginRequest)
-	if err != nil {
-		t.Fatal("submit synthetic ZITADEL login")
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2<<20))
-	_ = resp.Body.Close()
-	callbackURL, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || callbackURL.Host != api.Host || callbackURL.Path != "/api/v1/auth/callback" {
-		t.Fatal("ZITADEL did not return to the registered local callback")
-	}
-	for _, cookie := range jar.Cookies(callbackURL) {
-		if cookie.Name == "healthos_oidc_tx" {
-			return client, callbackURL, cookie
-		}
-	}
-	t.Fatal("authorization transaction cookie is missing")
-	return nil, nil, nil
-}

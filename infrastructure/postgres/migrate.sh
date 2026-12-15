@@ -2,6 +2,11 @@
 set -euo pipefail
 source /ops/common.sh
 mode=${1:-apply}
+through_control=0
+if [[ "$mode" == --ci-through-control-0004 && "${HEALTHOS_CI_MIGRATION_FIXTURE:-}" == 1 ]]; then
+  through_control=4
+  mode=apply
+fi
 [[ $# -le 1 && ( "$mode" == apply || "$mode" == --verify ) ]] || exit 2
 for plane in control tenant; do
   role="${plane}_migrator"
@@ -16,6 +21,9 @@ for plane in control tenant; do
     name=$(basename "$file")
     [[ "$name" =~ ^([0-9]{4})_[a-z0-9_]+\.up\.sql$ ]] || exit 1
     version=$((10#${BASH_REMATCH[1]}))
+    if [[ "$plane" == control ]] && (( through_control > 0 && version > through_control )); then
+      continue
+    fi
     hash=$(sha256sum "$file" | cut -d ' ' -f 1)
     legacy_hash="$hash"
     # Only this reviewed version has a forward-compatible corrected variant.
