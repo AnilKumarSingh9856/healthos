@@ -70,6 +70,15 @@ func NewWithObserver(ctx context.Context, cfg OIDCConfig, transactions applicati
 }
 
 func (c *Client) Begin(ctx context.Context, returnTo string) (string, string, error) {
+	return c.begin(ctx, returnTo)
+}
+
+// BeginRegistration delegates registration to the provider's hosted UI.
+func (c *Client) BeginRegistration(ctx context.Context, returnTo string) (string, string, error) {
+	return c.begin(ctx, returnTo, oauth2.SetAuthURLParam("prompt", "create"))
+}
+
+func (c *Client) begin(ctx context.Context, returnTo string, options ...oauth2.AuthCodeOption) (string, string, error) {
 	state, err := randomValue()
 	if err != nil {
 		return "", "", apperror.Wrap(err, apperror.CodeInternal)
@@ -88,7 +97,8 @@ func (c *Client) Begin(ctx context.Context, returnTo string) (string, string, er
 	if err := c.transactions.CreateLoginTransaction(ctx, tx); err != nil {
 		return "", "", dependencyError(err)
 	}
-	url := c.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce))
+	options = append(options, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce))
+	url := c.oauth.AuthCodeURL(state, options...)
 	return url, id, nil
 }
 

@@ -1,0 +1,10 @@
+# CORE-01 registration and verification increment
+
+Development only. The owner authorized incremental authentication work in sequence. No new datastore, custom password/OTP implementation, or external delivery provider.
+
+- GET /api/v1/auth/register uses the existing single-use state/nonce/PKCE flow with OIDC prompt=create, as described in https://zitadel.com/docs/guides/integrate/onboarding/end-users.
+- ZITADEL Login V2 owns the registration form, password, and verification flow; EMAIL_VERIFICATION=true and fresh development self-registration policy are explicit. The development provisioner checks policy and fails with an operator diagnostic rather than modifying an existing organization's policy.
+- The public HealthOS callback also requires a valid verified email claim before invoking account/session creation. This intentionally applies to new and returning interactive logins. Existing sessions and internal service methods are unchanged; this is not continuous contact verification, and accounts without a verified email must verify one through the provider before starting a new session. No email-based account linking.
+- Isolated CI fixtures use the supported v2 API's returnCode option only for generated .invalid addresses. The private test runner checks wrong-code denial, successful verification, replay denial, and reads the projected verification state. It then exercises the registration prompt and real OIDC flow with the verified fixture. No codes, passwords, tokens, or addresses are printed. This is API-level evidence, not a browser-form or delivery test.
+- Actual email delivery, public registration browser interaction, terms/privacy acceptance, contact changes, SMS verification, and anti-enumeration/abuse acceptance remain outstanding. Configure a reviewed delivery method later; no paid fallback. Do not mark the full registration milestone complete merely from these tests.
+- References: https://zitadel.com/docs/guides/integrate/login-ui/login-app and https://zitadel.com/docs/guides/integrate/login-ui/username-password; pinned v4.21.0 upstream user/v2 and management API definitions.

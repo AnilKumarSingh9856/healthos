@@ -36,5 +36,6 @@ cleanup() {
 trap cleanup EXIT
 bash scripts/idp-copy-token.sh /zitadel/bootstrap/login-client.pat zitadel-test-login.pat
 python3 scripts/zitadel-provision.py fixture
+python3 scripts/zitadel-provision.py verify-fixture
 cd backend/go
 go test -race -count=1 -v ./tests/integration ./tests/security

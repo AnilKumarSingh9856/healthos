@@ -133,6 +133,9 @@ type testOIDC struct{}
 func (testOIDC) Begin(context.Context, string) (string, string, error) {
 	return "https://id.example/authorize", strings.Repeat("t", 43), nil
 }
+func (testOIDC) BeginRegistration(context.Context, string) (string, string, error) {
+	return "https://id.example/authorize?prompt=create", strings.Repeat("t", 43), nil
+}
 func (testOIDC) Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error) {
 	return application.VerifiedIdentity{}, "/", nil
 }
@@ -430,6 +433,54 @@ func TestLogoutAllRequiresSessionAndSameOrigin(t *testing.T) {
 		}
 		if test.want == http.StatusNoContent && (repo.session.RevokedAt == nil || w.Body.Len() != 0 || !strings.Contains(w.Header().Get("Set-Cookie"), "Max-Age=0")) {
 			t.Fatal("logout all did not revoke the session and clear its cookie")
+		}
+	}
+}
+
+func TestRegistrationRedirectUsesProtectedTransactionCookie(t *testing.T) {
+	h, _, _ := testHandler(t)
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/auth/register", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/authorize?prompt=create" {
+		t.Fatal("registration did not delegate to provider")
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != transactionCookie || !cookies[0].HttpOnly || cookies[0].Path != "/api/v1/auth/callback" {
+		t.Fatal("registration transaction cookie missing")
+	}
+}
+
+type claimsOIDC struct {
+	testOIDC
+	claims application.VerifiedIdentity
+}
+
+func (c claimsOIDC) Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error) {
+	return c.claims, "/", nil
+}
+
+func TestCallbackRejectsUnverifiedOrMissingEmailBeforeAccountCreation(t *testing.T) {
+	for _, claims := range []application.VerifiedIdentity{
+		{Issuer: "https://id.example", Subject: "unverified", Email: "unverified@example.test"},
+		{Issuer: "https://id.example", Subject: "missing", EmailVerified: true},
+		{Issuer: "https://id.example", Subject: "malformed", EmailVerified: true, Email: "invalid"},
+	} {
+		// A nil service intentionally proves that no account/session use case is reached.
+		h, err := New(nil, claimsOIDC{claims: claims}, "http://localhost:18080/api/v1/auth/callback", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback?state=synthetic&code=synthetic", nil)
+		req.AddCookie(&http.Cookie{Name: transactionCookie, Value: strings.Repeat("t", 43)})
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), claims.Subject) {
+			t.Fatalf("unverified identity callback status=%d", w.Code)
+		}
+		for _, cookie := range w.Result().Cookies() {
+			if cookie.Name == sessionCookie {
+				t.Fatal("unverified callback created an application session cookie")
+			}
 		}
 	}
 }

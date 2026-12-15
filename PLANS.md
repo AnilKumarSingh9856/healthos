@@ -29,3 +29,7 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Correct profile initialization/constraints, contact verification, session creation and revocation consistency, and migration upgrade behavior.
 - Preserve the original 0005 migration bytes and accept only the explicitly recorded corrected 0005 variant for new upgrades; 0007 converges both paths. No historical checksum is rewritten.
 - See docs/engineering/core-01-correction.md for verified CI evidence and remaining gates. The private requirements were reviewed in the project context; no source text is committed. Registration, recovery/MFA, verified linking, provider-wide revocation and lifecycle audit/event integration need explicit acceptance evidence. Do not mark the module complete or promote prematurely.
+
+## CORE-01 registration and verification
+- First sequential functional increment: hosted registration route, verified-email callback gate, explicit development login policy, and synthetic real-provider verification-code regression tests. See docs/engineering/core-01-registration.md. CI evidence pending for this increment.
+- Real email delivery/browser registration, phone verification, password recovery, MFA, linking, provider-session revocation, security events and retention remain open. Do not proceed to CORE-02 until acceptance review.

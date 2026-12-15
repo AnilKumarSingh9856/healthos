@@ -92,6 +92,11 @@ type authorizationFlow struct {
 // as Login V2. It tests real provider authentication, not browser rendering.
 func beginSyntheticAuthorization(t *testing.T, env liveConfig) authorizationFlow {
 	t.Helper()
+	return beginSyntheticAuthorizationAt(t, env, "/api/v1/auth/login", "")
+}
+
+func beginSyntheticAuthorizationAt(t *testing.T, env liveConfig, route, prompt string) authorizationFlow {
+	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal("create synthetic browser cookie jar")
@@ -103,7 +108,7 @@ func beginSyntheticAuthorization(t *testing.T, env liveConfig) authorizationFlow
 			return http.ErrUseLastResponse
 		},
 	}
-	resp, err := client.Get(localAPI + "/api/v1/auth/login?return_to=%2F")
+	resp, err := client.Get(localAPI + route + "?return_to=%2F")
 	if err != nil {
 		t.Fatal("start synthetic OIDC authorization")
 	}
@@ -114,7 +119,7 @@ func beginSyntheticAuthorization(t *testing.T, env liveConfig) authorizationFlow
 	}
 	q := next.Query()
 	clientID := q.Get("client_id")
-	if clientID == "" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("nonce") == "" || q.Get("redirect_uri") != localAPI+"/api/v1/auth/callback" {
+	if q.Get("prompt") != prompt || clientID == "" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("nonce") == "" || q.Get("redirect_uri") != localAPI+"/api/v1/auth/callback" {
 		t.Fatal("authorization request does not contain required OIDC/PKCE parameters")
 	}
 
@@ -222,6 +227,7 @@ type profileEnvelope struct {
 			FamilyName  *string `json:"family_name"`
 			DisplayName string  `json:"display_name"`
 			Version     int64   `json:"version"`
+			Email       string  `json:"email"`
 		} `json:"profile"`
 	} `json:"data"`
 }
@@ -242,9 +248,14 @@ func readProfile(t *testing.T, client *http.Client) profileEnvelope {
 
 func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 	env := liveEnvironment(t)
-	flow := beginSyntheticAuthorization(t, env)
+	// The fixture has completed real provider email-code verification before
+	// this test. Enter through registration, then exercise normal re-login.
+	flow := beginSyntheticAuthorizationAt(t, env, "/api/v1/auth/register", "create")
 	completeFlow(t, flow)
 	first := readProfile(t, flow.client)
+	if first.Data.Profile.Email != env.credentials.Email {
+		t.Fatal("verified provider email was not synchronized to the application profile")
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

@@ -32,6 +32,7 @@ const (
 
 type OIDCFlow interface {
 	Begin(context.Context, string) (string, string, error)
+	BeginRegistration(context.Context, string) (string, string, error)
 	Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error)
 }
 
@@ -75,6 +76,7 @@ func (h *Handler) Routes() http.Handler {
 
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/api/v1/auth/login", h.login)
+	r.Get("/api/v1/auth/register", h.register)
 	r.Get("/api/v1/auth/callback", h.callback)
 	r.Group(func(auth chi.Router) {
 		auth.Use(h.Authenticate)
@@ -90,8 +92,16 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	h.beginAuthorization(w, r, h.oidc.Begin)
+}
+
+func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
+	h.beginAuthorization(w, r, h.oidc.BeginRegistration)
+}
+
+func (h *Handler) beginAuthorization(w http.ResponseWriter, r *http.Request, begin func(context.Context, string) (string, string, error)) {
 	returnTo := safeReturnTo(r.URL.Query().Get("return_to"))
-	url, txID, err := h.oidc.Begin(r.Context(), returnTo)
+	url, txID, err := begin(r.Context(), returnTo)
 	if err != nil {
 		h.fail(r.Context(), "identity_login")
 		h.writeError(w, r, err)
@@ -120,6 +130,17 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			err = apperror.ErrUnauthenticated
 		}
 		h.writeError(w, r, err)
+		return
+	}
+	// Do not establish a HealthOS account or session from an unverified email.
+	// The provider owns verification; this gate also protects against bypassing
+	// the hosted UI. No email is used to link or recover an existing account.
+	if !identity.EmailVerified {
+		h.writeError(w, r, apperror.ErrUnauthenticated)
+		return
+	}
+	if _, err := domain.NormalizeContact(domain.ContactEmail, identity.Email); err != nil {
+		h.writeError(w, r, apperror.ErrUnauthenticated)
 		return
 	}
 	remote := r.RemoteAddr

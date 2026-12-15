@@ -102,3 +102,21 @@ func TestBeginMapsTransactionDependencyFailure(t *testing.T) {
 func oauthConfigForTest() oauth2.Config {
 	return oauth2.Config{ClientID: "synthetic-client", Endpoint: oauth2.Endpoint{AuthURL: "https://id.example/authorize", TokenURL: "https://id.example/token"}, RedirectURL: "http://localhost/callback"}
 }
+
+func TestRegistrationUsesProviderPromptAndSameTransactionSecurity(t *testing.T) {
+	tx := &memoryTransactions{values: map[string]application.LoginTransaction{}}
+	c := &Client{oauth: oauthConfigForTest(), transactions: tx, clock: time.Now}
+	authURL, id, err := c.BeginRegistration(context.Background(), "/welcome")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	stored, ok := tx.values[id]
+	if q.Get("prompt") != "create" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("nonce") == "" || !ok || stored.ReturnTo != "/welcome" || stored.Nonce != q.Get("nonce") || stored.StateDigest != sha256.Sum256([]byte(q.Get("state"))) {
+		t.Fatal("registration did not use the standard protected authorization flow")
+	}
+}

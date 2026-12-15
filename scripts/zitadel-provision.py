@@ -26,6 +26,12 @@ class ProvisionError(Exception):
     pass
 
 
+class ProviderHTTPError(ProvisionError):
+    def __init__(self, status, method, path):
+        self.status = status
+        super().__init__("provider API returned HTTP " + str(status) + " for " + method + " " + path.split("?")[0])
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -64,7 +70,7 @@ def call(method, path, payload=None):
         with OPENER.open(req, timeout=10) as response:
             return json.loads(response.read(2 << 20) or b"{}")
     except urllib.error.HTTPError as exc:
-        raise ProvisionError("provider API returned HTTP " + str(exc.code) + " for " + method + " " + path.split("?")[0]) from None
+        raise ProviderHTTPError(exc.code, method, path) from None
     except (OSError, ValueError):
         raise ProvisionError("provider API unavailable or returned invalid JSON") from None
 
@@ -86,6 +92,9 @@ def application():
     org = call("GET", "/management/v1/orgs/me").get("org", {})
     if org.get("name") != "HealthOS Development":
         raise ProvisionError("provisioning PAT is not scoped to the expected development organization")
+    policy = call("GET", "/management/v1/policies/login").get("policy", {})
+    if policy.get("allowRegister") is not True:
+        raise ProvisionError("development self-registration is disabled; review the organization login policy in the console")
     projects = "/management/v1/projects"
     project = named(projects + "/_search", PROJECT)
     if not project:
@@ -141,10 +150,65 @@ def fixture():
     password = "Ha1!" + secrets.token_hex(24)
     # Retain only this generated fixture identity for deterministic cleanup.
     write_secret("zitadel-test-credentials.json", json.dumps({"user_id": user_id, "username": username, "email": email, "password": password}))
-    result = call("POST", "/v2/users/human", {"userId": user_id, "username": username, "organization": {"orgId": org["id"]}, "profile": {"givenName": "Synthetic", "familyName": "HealthOS"}, "email": {"email": email, "isVerified": True}, "password": {"password": password, "changeRequired": False}})
+    result = call("POST", "/v2/users/human", {"userId": user_id, "username": username, "organization": {"orgId": org["id"]}, "profile": {"givenName": "Synthetic", "familyName": "HealthOS"}, "email": {"email": email, "returnCode": {}}, "password": {"password": password, "changeRequired": False}})
     if result.get("userId") != user_id:
         raise ProvisionError("synthetic user creation returned unexpected ID")
-    print("Created an isolated synthetic identity fixture.")
+    code = result.get("emailCode")
+    if not isinstance(code, str) or not code or len(code) > 20:
+        raise ProvisionError("provider did not return a synthetic verification code")
+    # Return-code mode is restricted to this synthetic fixture; no email is sent.
+    # Keep the code in the same private file until the verification test consumes it.
+    write_secret("zitadel-test-credentials.json", json.dumps({"user_id": user_id, "username": username, "email": email, "password": password, "email_code": code}))
+    print("Created an unverified synthetic identity fixture.")
+
+
+def verify_fixture():
+    info = json.loads(read_secret("zitadel-test-credentials.json"))
+    uid = str(uuid.UUID(info["user_id"]))
+    if not re.fullmatch(r"healthos-e2e-[a-f0-9]{32}@example\.invalid", info.get("email", "")):
+        raise ProvisionError("refusing non-synthetic verification")
+    code = info.get("email_code")
+    if not isinstance(code, str) or not code or len(code) > 20:
+        raise ProvisionError("missing synthetic verification code")
+    user_path = "/v2/users/" + uid
+    verify_path = user_path + "/email/verify"
+
+    def wait_email(expected):
+        for _ in range(30):
+            try:
+                user = call("GET", user_path).get("user", {})
+            except ProviderHTTPError as exc:
+                if exc.status != 404:
+                    raise
+                time.sleep(1)
+                continue
+            email = user.get("human", {}).get("email", {})
+            if email.get("email") != info["email"]:
+                raise ProvisionError("unexpected synthetic identity email")
+            if bool(email.get("isVerified", False)) == expected:
+                return
+            time.sleep(1)
+        raise ProvisionError("synthetic email verification state did not converge")
+
+    def reject(value, statuses):
+        try:
+            call("POST", verify_path, {"verificationCode": value})
+        except ProviderHTTPError as exc:
+            if exc.status in statuses:
+                return
+            raise
+        raise ProvisionError("provider accepted an invalid or replayed verification code")
+
+    wait_email(False)
+    invalid = ("1" if code[0] == "0" else "0") + code[1:]
+    reject(invalid, (400,))
+    wait_email(False)
+    call("POST", verify_path, {"verificationCode": code})
+    wait_email(True)
+    reject(code, (400, 404, 412))
+    info.pop("email_code")
+    write_secret("zitadel-test-credentials.json", json.dumps(info))
+    print("Provider email verification passed: unverified, wrong code rejected, valid code accepted, replay rejected.")
 
 
 def cleanup():
@@ -167,9 +231,9 @@ if __name__ == "__main__":
     try:
         if not SECRET.is_dir() or SECRET.is_symlink():
             raise ProvisionError("local secret directory unavailable")
-        commands = {"application": application, "fixture": fixture, "cleanup": cleanup}
+        commands = {"application": application, "fixture": fixture, "verify-fixture": verify_fixture, "cleanup": cleanup}
         if len(sys.argv) != 2 or sys.argv[1] not in commands:
-            raise ProvisionError("expected application, fixture, or cleanup")
+            raise ProvisionError("expected application, fixture, verify-fixture, or cleanup")
         commands[sys.argv[1]]()
     except (ProvisionError, OSError, KeyError, ValueError) as exc:
         # Never print raw HTTP responses, secret-bearing config or tracebacks.
