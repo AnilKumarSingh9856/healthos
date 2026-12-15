@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { echo "CI fixture is only for a disposable Actions runner" >&2; exit 1; }
+export HEALTHOS_UID=$(id -u) HEALTHOS_GID=$(id -g)
 make db-up
 docker compose run --rm --no-deps db-provision
 docker compose run --rm --no-deps -e HEALTHOS_CI_MIGRATION_FIXTURE=1 db-migrate --ci-through-control-0004

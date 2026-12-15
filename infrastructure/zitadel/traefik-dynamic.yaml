@@ -1,16 +1,32 @@
 http:
   routers:
+    zitadel-root:
+      rule: "Host(`localhost`) && Path(`/`)"
+      service: zitadel-login
+      priority: 200
+      middlewares: [trusted-public-host, login-root]
     zitadel-login:
-      rule: "PathPrefix(`/ui/v2/login`)"
+      rule: "Host(`localhost`) && PathPrefix(`/ui/v2/login`)"
       service: zitadel-login
       priority: 100
       middlewares: [trusted-public-host]
+    zitadel-api-alias:
+      rule: "Host(`localhost`) && PathPrefix(`/api/`)"
+      service: zitadel-api
+      priority: 90
+      middlewares: [trusted-public-host, api-prefix]
     zitadel-api:
-      rule: "PathPrefix(`/`)"
+      rule: "Host(`localhost`) && PathPrefix(`/`)"
       service: zitadel-api
       priority: 1
       middlewares: [trusted-public-host]
   middlewares:
+    login-root:
+      replacePath:
+        path: /ui/v2/login/
+    api-prefix:
+      stripPrefix:
+        prefixes: [/api]
     trusted-public-host:
       headers:
         customRequestHeaders:

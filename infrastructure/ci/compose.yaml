@@ -1,5 +1,9 @@
 # CI runner only. Base development Compose never publishes the database.
 services:
   postgres:
+    networks: [database, ci_database_access]
     ports:
       - "127.0.0.1::5432"
+networks:
+  ci_database_access:
+    driver: bridge
