@@ -172,13 +172,7 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 		c.fail(ctx, "token_verification")
 		return application.VerifiedIdentity{}, "", ErrInvalidCallback
 	}
-	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-		Name          string `json:"name"`
-		GivenName     string `json:"given_name"`
-		FamilyName    string `json:"family_name"`
-	}
+	var claims identityClaims
 	if err := idToken.Claims(&claims); err != nil {
 		c.fail(ctx, "claims")
 		return application.VerifiedIdentity{}, "", ErrInvalidCallback
@@ -194,7 +188,12 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 		if info.Subject != idToken.Subject {
 			return application.VerifiedIdentity{}, "", ErrInvalidCallback
 		}
-		if err := info.Claims(&claims); err != nil {
+		var userInfoClaims identityClaims
+		if err := info.Claims(&userInfoClaims); err != nil {
+			return application.VerifiedIdentity{}, "", ErrInvalidCallback
+		}
+		if err := claims.mergeUserInfo(userInfoClaims); err != nil {
+			c.fail(ctx, "claims_conflict")
 			return application.VerifiedIdentity{}, "", ErrInvalidCallback
 		}
 	}
@@ -203,6 +202,36 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 		verified.Email = claims.Email
 	}
 	return verified, tx.ReturnTo, nil
+}
+
+type identityClaims struct {
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	GivenName     string `json:"given_name"`
+	FamilyName    string `json:"family_name"`
+}
+
+// mergeUserInfo only trusts verification attached to the same explicit email
+// in a single claims document. A missing claim cannot inherit verification
+// from a different response.
+func (c *identityClaims) mergeUserInfo(info identityClaims) error {
+	if info.Email != "" {
+		if c.Email != "" && c.Email != info.Email {
+			return ErrInvalidCallback
+		}
+		c.Email, c.EmailVerified = info.Email, info.EmailVerified
+	}
+	if info.Name != "" {
+		c.Name = info.Name
+	}
+	if info.GivenName != "" {
+		c.GivenName = info.GivenName
+	}
+	if info.FamilyName != "" {
+		c.FamilyName = info.FamilyName
+	}
+	return nil
 }
 
 func (c *Client) fail(ctx context.Context, stage string) {

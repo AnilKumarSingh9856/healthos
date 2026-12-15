@@ -120,3 +120,27 @@ func TestRegistrationUsesProviderPromptAndSameTransactionSecurity(t *testing.T) 
 		t.Fatal("registration did not use the standard protected authorization flow")
 	}
 }
+
+func TestUserInfoVerificationIsBoundToItsEmailClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		token, info  identityClaims
+		wantEmail    string
+		wantVerified bool
+		wantErr      bool
+	}{
+		{"fallback without proof", identityClaims{EmailVerified: true}, identityClaims{Email: "first@example.test"}, "first@example.test", false, false},
+		{"conflicting addresses", identityClaims{Email: "first@example.test", EmailVerified: true}, identityClaims{Email: "other@example.test"}, "first@example.test", true, true},
+		{"missing proof", identityClaims{Email: "first@example.test", EmailVerified: true}, identityClaims{Email: "first@example.test"}, "first@example.test", false, false},
+		{"proof without address", identityClaims{Email: "first@example.test"}, identityClaims{EmailVerified: true}, "first@example.test", false, false},
+		{"verified userinfo", identityClaims{}, identityClaims{Email: "first@example.test", EmailVerified: true}, "first@example.test", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := tc.token
+			err := claims.mergeUserInfo(tc.info)
+			if (err != nil) != tc.wantErr || claims.Email != tc.wantEmail || claims.EmailVerified != tc.wantVerified {
+				t.Fatal("email verification provenance was not preserved")
+			}
+		})
+	}
+}
