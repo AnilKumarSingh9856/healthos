@@ -33,6 +33,7 @@ const (
 type OIDCFlow interface {
 	Begin(context.Context, string) (string, string, error)
 	BeginRegistration(context.Context, string) (string, string, error)
+	AccountSettingsURL() string
 	Complete(context.Context, string, string, string) (application.VerifiedIdentity, string, error)
 }
 
@@ -85,6 +86,8 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		auth.With(h.RequireSameOrigin).Patch("/api/v1/me", h.updateProfile)
 		auth.With(h.RequireSameOrigin).Post("/api/v1/auth/logout", h.logout)
 		auth.With(h.RequireSameOrigin).Post("/api/v1/auth/logout-all", h.logoutAll)
+		auth.Get("/api/v1/me/contacts", h.contacts)
+		auth.Get("/api/v1/me/contact-settings", h.contactSettings)
 		auth.Get("/api/v1/me/sessions", h.sessions)
 		auth.Head("/api/v1/me/sessions", h.sessions)
 		auth.With(h.RequireSameOrigin).Delete("/api/v1/me/sessions/{sessionID}", h.revokeSession)

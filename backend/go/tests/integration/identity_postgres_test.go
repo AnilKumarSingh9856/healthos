@@ -593,3 +593,79 @@ func TestPostgresRevokeAllSessionsIsOwnerScoped(t *testing.T) {
 		t.Fatal("revoked sessions remain listed")
 	}
 }
+
+func TestPostgresPhoneProofRetirementAndOwnerScope(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := postgres.New(p)
+	now := time.Now().UTC()
+	candidate, err := domain.NewUserIdentity(uuid.New(), "https://phone.synthetic.invalid", uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, identity, err := repo.ResolveOrCreate(ctx, candidate, now)
+	if err != nil {
+		t.Fatal("create synthetic phone owner")
+	}
+	cleanupSyntheticUser(t, cleanupPool, user.ID)
+	other, err := domain.NewUserIdentity(uuid.New(), candidate.Issuer, uuid.NewString(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherUser, otherIdentity, err := repo.ResolveOrCreate(ctx, other, now)
+	if err != nil {
+		t.Fatal("create unrelated phone owner")
+	}
+	cleanupSyntheticUser(t, cleanupPool, otherUser.ID)
+	first := domain.PhoneObservation{Number: "+1 (202) 555-0101", Verified: true, ObservedAt: now}
+	if err := repo.SyncPhone(ctx, user.ID, identity.ID, first); err != nil {
+		t.Fatal("store verified phone proof")
+	}
+	if err := repo.SyncPhone(ctx, otherUser.ID, otherIdentity.ID, first); err != nil {
+		t.Fatal("phone value must not be globally unique")
+	}
+	assertPhone := func(owner uuid.UUID, want string) {
+		t.Helper()
+		contacts, err := repo.Contacts(ctx, owner)
+		if err != nil {
+			t.Fatal("read owner contacts")
+		}
+		count := 0
+		for _, contact := range contacts {
+			if contact.Type == domain.ContactPhone {
+				count++
+				if contact.UserID != owner || contact.Value != want || contact.VerifiedAt == nil || contact.VerifiedIdentityID == nil {
+					t.Fatal("unexpected verified phone")
+				}
+			}
+		}
+		if want == "" && count != 0 || want != "" && count != 1 {
+			t.Fatal("wrong number of active phone contacts")
+		}
+	}
+	assertPhone(user.ID, "+12025550101")
+	if err := repo.SyncPhone(ctx, user.ID, otherIdentity.ID, first); err == nil {
+		t.Fatal("cross-user verification provenance accepted")
+	}
+	changed := domain.PhoneObservation{Number: "+12025550102", ObservedAt: now.Add(time.Second)}
+	if err := repo.SyncPhone(ctx, user.ID, identity.ID, changed); err != nil {
+		t.Fatal("retire old proof on unverified change")
+	}
+	assertPhone(user.ID, "")
+	if err := repo.SyncPhone(ctx, user.ID, identity.ID, first); err != nil {
+		t.Fatal("old observation should be ignored")
+	}
+	assertPhone(user.ID, "")
+	changed.Verified = true
+	changed.ObservedAt = now.Add(2 * time.Second)
+	if err := repo.SyncPhone(ctx, user.ID, identity.ID, changed); err != nil {
+		t.Fatal("store replacement verified phone")
+	}
+	assertPhone(user.ID, "+12025550102")
+	assertPhone(otherUser.ID, "+12025550101")
+	if err := repo.SyncPhone(ctx, user.ID, identity.ID, domain.PhoneObservation{ObservedAt: now.Add(3 * time.Second)}); err != nil {
+		t.Fatal("retire removed phone")
+	}
+	assertPhone(user.ID, "")
+}

@@ -100,6 +100,14 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	if !user.CanAuthenticate() {
 		return SessionCredential{}, domain.ErrInactiveUser
 	}
+	if verified.Phone != nil {
+		if err := s.identities.SyncPhone(ctx, user.ID, resolved.ID, *verified.Phone); err != nil {
+			if errors.Is(err, ErrUnauthenticated) {
+				return SessionCredential{}, ErrUnauthenticated
+			}
+			return SessionCredential{}, operationError("sync_phone_contact", err)
+		}
+	}
 	profile, err := s.profiles.Profile(ctx, user.ID)
 	if err != nil {
 		return SessionCredential{}, operationError("load_profile", err)

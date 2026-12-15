@@ -96,6 +96,12 @@ func (f *fakeRepository) UpdateUserStatus(_ context.Context, user domain.User, e
 	}
 	return user, nil
 }
+func (f *fakeRepository) SyncPhone(context.Context, uuid.UUID, uuid.UUID, domain.PhoneObservation) error {
+	return nil
+}
+func (f *fakeRepository) Contacts(context.Context, uuid.UUID) ([]domain.UserContact, error) {
+	return []domain.UserContact{}, nil
+}
 func (f *fakeRepository) RevokeIdentity(_ context.Context, userID, identityID uuid.UUID, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -33,6 +33,15 @@ func (r *testRepo) User(context.Context, uuid.UUID) (domain.User, error) { retur
 func (r *testRepo) UpdateUserStatus(context.Context, domain.User, int64, time.Time) (domain.User, error) {
 	return r.user, nil
 }
+func (r *testRepo) SyncPhone(context.Context, uuid.UUID, uuid.UUID, domain.PhoneObservation) error {
+	return nil
+}
+func (r *testRepo) Contacts(_ context.Context, userID uuid.UUID) ([]domain.UserContact, error) {
+	if userID != r.user.ID {
+		return nil, application.ErrNotFound
+	}
+	return []domain.UserContact{{ID: uuid.New(), UserID: userID, Type: domain.ContactPhone, Value: "+12025550101"}}, nil
+}
 func (r *testRepo) RevokeIdentity(context.Context, uuid.UUID, uuid.UUID, time.Time) error { return nil }
 func (r *testRepo) Profile(context.Context, uuid.UUID) (domain.UserProfile, error) {
 	return r.profile, nil
@@ -133,6 +142,7 @@ type testOIDC struct{}
 func (testOIDC) Begin(context.Context, string) (string, string, error) {
 	return "https://id.example/authorize", strings.Repeat("t", 43), nil
 }
+func (testOIDC) AccountSettingsURL() string { return "https://id.example/ui/console/users/me" }
 func (testOIDC) BeginRegistration(context.Context, string) (string, string, error) {
 	return "https://id.example/authorize?prompt=create", strings.Repeat("t", 43), nil
 }
@@ -481,6 +491,29 @@ func TestCallbackRejectsUnverifiedOrMissingEmailBeforeAccountCreation(t *testing
 			if cookie.Name == sessionCookie {
 				t.Fatal("unverified callback created an application session cookie")
 			}
+		}
+	}
+}
+
+func TestContactRoutesRequireAuthenticatedOwner(t *testing.T) {
+	h, _, token := testHandler(t)
+	routes := h.Routes()
+	for _, path := range []string{"/api/v1/me/contacts", "/api/v1/me/contact-settings"} {
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Fatal("anonymous contact route was accepted")
+		}
+		req := httptest.NewRequest(http.MethodGet, path+"?user_id="+uuid.NewString()+"&return_to=https://untrusted.example", nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		w = httptest.NewRecorder()
+		routes.ServeHTTP(w, req)
+		if path == "/api/v1/me/contacts" {
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "+12025550101") || strings.Contains(w.Body.String(), "verified_identity_id") {
+				t.Fatal("contact route did not return the safe owner-scoped projection")
+			}
+		} else if w.Code != http.StatusFound || w.Header().Get("Location") != "https://id.example/ui/console/users/me" {
+			t.Fatal("contact settings did not redirect to the fixed provider URL")
 		}
 	}
 }

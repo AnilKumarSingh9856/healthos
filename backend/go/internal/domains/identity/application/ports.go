@@ -13,6 +13,8 @@ type IdentityRepository interface {
 	User(context.Context, uuid.UUID) (domain.User, error)
 	UpdateUserStatus(context.Context, domain.User, int64, time.Time) (domain.User, error)
 	RevokeIdentity(context.Context, uuid.UUID, uuid.UUID, time.Time) error
+	SyncPhone(context.Context, uuid.UUID, uuid.UUID, domain.PhoneObservation) error
+	Contacts(context.Context, uuid.UUID) ([]domain.UserContact, error)
 }
 
 type ProfileRepository interface {
@@ -69,4 +71,5 @@ type VerifiedIdentity struct {
 	DisplayName   string
 	GivenName     string
 	FamilyName    string
+	Phone         *domain.PhoneObservation
 }

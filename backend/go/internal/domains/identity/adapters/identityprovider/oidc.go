@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/application"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/domains/identity/domain"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -32,6 +33,7 @@ type OIDCConfig struct {
 
 type Client struct {
 	provider     *oidc.Provider
+	issuer       string
 	verifier     *oidc.IDTokenVerifier
 	oauth        oauth2.Config
 	httpClient   *http.Client
@@ -60,13 +62,20 @@ func NewWithObserver(ctx context.Context, cfg OIDCConfig, transactions applicati
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
 	return &Client{
 		provider:     provider,
+		issuer:       cfg.Issuer,
 		verifier:     verifier,
-		oauth:        oauth2.Config{ClientID: cfg.ClientID, Endpoint: endpoint, RedirectURL: cfg.RedirectURL, Scopes: []string{oidc.ScopeOpenID, "profile", "email"}},
+		oauth:        oauth2.Config{ClientID: cfg.ClientID, Endpoint: endpoint, RedirectURL: cfg.RedirectURL, Scopes: []string{oidc.ScopeOpenID, "profile", "email", "phone"}},
 		httpClient:   client,
 		transactions: transactions,
 		clock:        time.Now,
 		onFailure:    onFailure,
 	}, nil
+}
+
+// AccountSettingsURL is the provider's fixed self-service profile URL.
+// It accepts no caller-controlled redirect or provider identifier.
+func (c *Client) AccountSettingsURL() string {
+	return c.issuer + "/ui/console/users/me"
 }
 
 func (c *Client) Begin(ctx context.Context, returnTo string) (string, string, error) {
@@ -179,25 +188,26 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 	}
 	// Standard OIDC providers may return profile/email claims only at UserInfo.
 	// Never use those claims unless the subject exactly matches the verified ID token.
-	if claims.Email == "" || claims.Name == "" {
-		info, err := c.provider.UserInfo(oidc.ClientContext(ctx, c.httpClient), oauth2.StaticTokenSource(token))
-		if err != nil {
-			c.fail(ctx, "userinfo")
-			return application.VerifiedIdentity{}, "", dependencyError(err)
-		}
-		if info.Subject != idToken.Subject {
-			return application.VerifiedIdentity{}, "", ErrInvalidCallback
-		}
-		var userInfoClaims identityClaims
-		if err := info.Claims(&userInfoClaims); err != nil {
-			return application.VerifiedIdentity{}, "", ErrInvalidCallback
-		}
-		if err := claims.mergeUserInfo(userInfoClaims); err != nil {
-			c.fail(ctx, "claims_conflict")
-			return application.VerifiedIdentity{}, "", ErrInvalidCallback
-		}
+	// Always request a fresh subject-bound phone snapshot. A missing phone
+	// in the requested scope must not preserve stale verification.
+	info, err := c.provider.UserInfo(oidc.ClientContext(ctx, c.httpClient), oauth2.StaticTokenSource(token))
+	if err != nil {
+		c.fail(ctx, "userinfo")
+		return application.VerifiedIdentity{}, "", dependencyError(err)
 	}
-	verified := application.VerifiedIdentity{Issuer: idToken.Issuer, Subject: idToken.Subject, DisplayName: claims.Name, GivenName: claims.GivenName, FamilyName: claims.FamilyName, EmailVerified: claims.EmailVerified}
+	if info.Subject != idToken.Subject {
+		return application.VerifiedIdentity{}, "", ErrInvalidCallback
+	}
+	var userInfoClaims identityClaims
+	if err := info.Claims(&userInfoClaims); err != nil {
+		return application.VerifiedIdentity{}, "", ErrInvalidCallback
+	}
+	phone := domain.PhoneObservation{Number: userInfoClaims.PhoneNumber, Verified: userInfoClaims.PhoneVerified, ObservedAt: c.clock().UTC()}
+	if err := claims.mergeUserInfo(userInfoClaims); err != nil {
+		c.fail(ctx, "claims_conflict")
+		return application.VerifiedIdentity{}, "", ErrInvalidCallback
+	}
+	verified := application.VerifiedIdentity{Issuer: idToken.Issuer, Subject: idToken.Subject, DisplayName: claims.Name, GivenName: claims.GivenName, FamilyName: claims.FamilyName, EmailVerified: claims.EmailVerified, Phone: &phone}
 	if claims.EmailVerified {
 		verified.Email = claims.Email
 	}
@@ -210,6 +220,8 @@ type identityClaims struct {
 	Name          string `json:"name"`
 	GivenName     string `json:"given_name"`
 	FamilyName    string `json:"family_name"`
+	PhoneNumber   string `json:"phone_number"`
+	PhoneVerified bool   `json:"phone_number_verified"`
 }
 
 // mergeUserInfo only trusts verification attached to the same explicit email

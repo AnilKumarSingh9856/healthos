@@ -33,3 +33,8 @@ This file tracks public-safe engineering increments. Private requirements remain
 ## CORE-01 registration and verification
 - First sequential functional increment: hosted registration route, verified-email callback gate, explicit development login policy, and synthetic real-provider verification-code regression tests. See docs/engineering/core-01-registration.md. CI evidence pending for this increment.
 - Real email delivery/browser registration, phone verification, password recovery, MFA, linking, provider-session revocation, security events and retention remain open. Do not proceed to CORE-02 until acceptance review.
+
+## CORE-01 phone contact increment
+- Registration and synthetic email verification passed CI at c32de56 (run 49490058562).
+- Add provider-hosted phone settings, verified phone observation synchronization, owner-only contact listing and migration 0008. See docs/engineering/core-01-phone-verification.md. Live verification pending; no SMS or privileged provider token in application runtime.
+- Phone change/revocation is reflected on subsequent login. Live delivery, UI and abuse-control evidence are outstanding. Continue to password recovery only after reviewing the phone increment.

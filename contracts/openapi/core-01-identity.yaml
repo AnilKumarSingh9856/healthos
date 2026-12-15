@@ -160,6 +160,44 @@ paths:
         '503': { $ref: '#/components/responses/Error' }
         '504': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/me/contacts:
+    get:
+      summary: List the caller's active contact information
+      description: Phone verification is the last observed provider proof, refreshed on successful OIDC login. No credentials or provider mapping IDs are returned. Contacts are not authorization factors.
+      security: [{ applicationSession: [] }]
+      responses:
+        '200':
+          description: Owner-scoped contact list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success: { type: boolean, const: true }
+                  message: { type: string }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, type, value, is_primary, verified_at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        type: { type: string, enum: [email, phone] }
+                        value: { type: string }
+                        is_primary: { type: boolean }
+                        verified_at: { type: [string, 'null'], format: date-time }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/me/contact-settings:
+    get:
+      summary: Redirect to the provider's self-service contact settings
+      description: Only the fixed configured provider URL is used. Adding, changing, resending and verifying phone numbers occurs in the provider; sign in again to synchronize HealthOS.
+      security: [{ applicationSession: [] }]
+      responses:
+        '302': { description: Redirect to provider account settings. }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/me/sessions:
     get:
       summary: List caller's active application sessions
