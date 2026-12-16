@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
@@ -32,26 +31,7 @@ func New(ready Readiness, modules ...RouteRegistrar) http.Handler {
 // NewWithPanicObserver reports only the request context, never a panic value or stack.
 func NewWithPanicObserver(ready Readiness, onPanic func(context.Context), modules ...RouteRegistrar) http.Handler {
 	mux := chi.NewRouter()
-	health := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
-		}
-	}
-	readiness := func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		w.Header().Set("Content-Type", "application/json")
-		status, body := http.StatusOK, "{\"status\":\"ready\"}\n"
-		if ready == nil || ready(ctx) != nil {
-			status, body = http.StatusServiceUnavailable, "{\"status\":\"unavailable\"}\n"
-		}
-		w.WriteHeader(status)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write([]byte(body))
-		}
-	}
+	readiness := readinessHandler(ready)
 	mux.Get("/healthz", health)
 	mux.Head("/healthz", health)
 	mux.Get("/readyz", readiness)

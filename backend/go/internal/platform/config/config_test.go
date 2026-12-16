@@ -178,13 +178,37 @@ func TestDotenvIsExplicitAndEnvironmentWins(t *testing.T) {
 	if cfg.Log.Level != "warn" || cfg.HTTP.Address != "127.0.0.1:9000" {
 		t.Fatalf("unexpected dotenv precedence: %+v", cfg)
 	}
+	if _, ok := os.LookupEnv("HEALTHOS_HTTP_ADDRESS"); ok {
+		t.Fatal("dotenv leaked into the process environment")
+	}
 }
 
-func TestDotenvForbiddenInContainer(t *testing.T) {
-	clearConfigEnvironment(t)
-	t.Setenv("HEALTHOS_LOAD_DOTENV", "1")
-	t.Setenv("HEALTHOS_CONTAINER", "1")
-	if _, err := Load(); err == nil {
-		t.Fatal("dotenv loading was allowed in a container")
+func TestDotenvRestrictedToLocalDevelopment(t *testing.T) {
+	for _, tc := range []struct {
+		name, container, environment, file string
+	}{
+		{"container flag", "1", "", ""},
+		{"container boolean", "true", "", ""},
+		{"test process", "", "test", ""},
+		{"file enables container", "", "", "HEALTHOS_CONTAINER=1"},
+		{"file enables test", "", "", "HEALTHOS_ENVIRONMENT=test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearConfigEnvironment(t)
+			t.Setenv("HEALTHOS_LOAD_DOTENV", "1")
+			if tc.container != "" {
+				t.Setenv("HEALTHOS_CONTAINER", tc.container)
+			}
+			if tc.environment != "" {
+				t.Setenv("HEALTHOS_ENVIRONMENT", tc.environment)
+			}
+			path := filepath.Join(t.TempDir(), "local.env")
+			if err := os.WriteFile(path, []byte(tc.file), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := load(path); err == nil {
+				t.Fatal("accepted dotenv outside local development")
+			}
+		})
 	}
 }

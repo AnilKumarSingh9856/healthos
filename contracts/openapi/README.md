@@ -1,12 +1,12 @@
 # HTTP API contracts
 
-**Status:** Existing source — verification incomplete
+The [health contract](health.yaml) covers process liveness and PostgreSQL readiness. The [CORE-01 contract](core-01-identity.yaml) is verified separately.
 
 ## Responsibility
 Canonical OpenAPI specs.
 
 ## What belongs here
-Current health.yaml and future approved versioned module APIs.
+Operational probes and approved versioned module APIs.
 
 ## Design pattern
 API-first contracts.
@@ -15,6 +15,4 @@ API-first contracts.
 Document auth, authorization, errors and versioning; no actual tokens or real examples.
 
 ## Completion evidence
-Full schema lint and executable API contract tests.
-
-A README reserves a location; it does not create a Go package, runtime service, approved feature or completed test. Follow the approved private product requirements and Build 00 gates before adding implementation.
+Follow the [Build 00 instructions](../../README.md#run-build-00-locally) to install the test-only validators. Both `make foundation-verify` and `make health-verify` validate the OpenAPI document and compare live status codes, JSON shapes, representation headers, request IDs and router errors. The first checks the standalone process. The second requires a ready Compose API.

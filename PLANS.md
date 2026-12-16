@@ -4,7 +4,7 @@ This file tracks public-safe engineering increments. Private requirements remain
 
 ## Build 00 — foundation stabilization
 
-- Status: local engineering checks and GitHub Actions passed on `backend-dev` (2026-12-13).
+- The 2026-12-16 restart verified standalone and database-backed API probes locally. The existing developer database stops at migration 0006. Fresh isolated database and event checks passed. Repository-wide lint and remote CI for this revision remain open.
 - Production readiness and release approval remain open. See [Build 00 verification](docs/engineering/build-00.md) for evidence, limitations and outstanding checks.
 - Development-only product implementation may proceed when explicitly authorized, with synthetic data and slice-specific design and verification. This does not close Build 00 or authorize staging/main promotion.
 

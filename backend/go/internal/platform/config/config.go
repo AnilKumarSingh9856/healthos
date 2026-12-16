@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
@@ -39,41 +40,56 @@ type OIDCConfig struct {
 	SessionHours int    `koanf:"session_hours"`
 }
 
-// Load builds immutable runtime configuration. A local .env file is read only
-// when HEALTHOS_LOAD_DOTENV=1 and the process is not running in a container.
-// The process environment is applied after dotenv values and takes precedence.
+func configKey(key string) string {
+	key = strings.ToLower(strings.TrimPrefix(key, envPrefix))
+	switch key {
+	case "oidc_client_id", "oidc_redirect_url", "oidc_session_hours":
+		return strings.Replace(key, "_", ".", 1)
+	default:
+		return strings.ReplaceAll(key, "_", ".")
+	}
+}
+
+// Load reads an optional local development file without changing the process
+// environment. Deployment variables take precedence over file values.
 func Load() (Config, error) {
 	return load(".env")
 }
 
 func load(dotenvPath string) (Config, error) {
-	if os.Getenv("HEALTHOS_LOAD_DOTENV") == "1" {
-		if os.Getenv(envPrefix+"CONTAINER") == "1" {
-			return Config{}, errors.New("dotenv loading is disabled in containers")
+	k := koanf.New(".")
+	if err := k.Set("environment", "development"); err != nil {
+		return Config{}, fmt.Errorf("set environment default: %w", err)
+	}
+	if err := k.Set("log.level", "info"); err != nil {
+		return Config{}, fmt.Errorf("set log level default: %w", err)
+	}
+	dotenv := os.Getenv("HEALTHOS_LOAD_DOTENV") == "1"
+	if dotenv {
+		if environment := os.Getenv("HEALTHOS_ENVIRONMENT"); environment != "" && environment != "development" {
+			return Config{}, errors.New("dotenv requires local development")
 		}
-		if err := godotenv.Load(dotenvPath); err != nil {
+		if value := os.Getenv("HEALTHOS_CONTAINER"); value != "" {
+			if container, err := strconv.ParseBool(value); err != nil || container {
+				return Config{}, errors.New("dotenv loading is disabled in containers")
+			}
+		}
+		values, err := godotenv.Read(dotenvPath)
+		if err != nil {
 			return Config{}, errors.New("explicit local dotenv file could not be loaded")
 		}
+		for key, value := range values {
+			if strings.HasPrefix(key, envPrefix) {
+				if err := k.Set(configKey(key), value); err != nil {
+					return Config{}, errors.New("invalid local dotenv configuration")
+				}
+			}
+		}
 	}
-
-	k := koanf.New(".")
-	k.Set("environment", "development")
-	k.Set("log.level", "info")
 	if err := k.Load(env.Provider(".", env.Opt{
 		Prefix: envPrefix,
 		TransformFunc: func(key, value string) (string, any) {
-			key = strings.TrimPrefix(key, envPrefix)
-			switch strings.ToUpper(key) {
-			case "OIDC_CLIENT_ID":
-				key = "oidc.client_id"
-			case "OIDC_REDIRECT_URL":
-				key = "oidc.redirect_url"
-			case "OIDC_SESSION_HOURS":
-				key = "oidc.session_hours"
-			default:
-				key = strings.ReplaceAll(strings.ToLower(key), "_", ".")
-			}
-			return key, value
+			return configKey(key), value
 		},
 	}), nil); err != nil {
 		return Config{}, errors.New("environment configuration could not be loaded")
@@ -82,6 +98,9 @@ func load(dotenvPath string) (Config, error) {
 	var cfg Config
 	if err := k.Unmarshal("", &cfg); err != nil {
 		return Config{}, fmt.Errorf("configuration decoding failed: %w", err)
+	}
+	if dotenv && (cfg.Container || cfg.Environment != "development") {
+		return Config{}, errors.New("dotenv requires local development")
 	}
 	if cfg.Environment == "production" {
 		return Config{}, errors.New("production runtime configuration is not available in this build")

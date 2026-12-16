@@ -116,11 +116,15 @@ func run(ctx context.Context, cfg config.Config, logger zerolog.Logger) error {
 	go func() { done <- consume(child, pool, consumer) }()
 	first := <-done
 	cancel()
-	<-done
+	second := <-done
 	if ctx.Err() != nil {
 		return nil
 	}
-	return first
+	// The sibling normally exits on cancellation. Preserve simultaneous failures.
+	if errors.Is(second, context.Canceled) {
+		return first
+	}
+	return errors.Join(first, second)
 }
 
 func main() {

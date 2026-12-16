@@ -28,11 +28,15 @@ jobs:
           go mod verify
       - name: Shell syntax and Go checks
         run: |
-          find scripts infrastructure -type f -name '*.sh' -exec bash -n {} \;
           make check
           cd backend/go
           go build ./...
           go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Verify standalone API and health OpenAPI contract
+        run: |
+          python3 -m venv "$RUNNER_TEMP/health-contract"
+          "$RUNNER_TEMP/health-contract/bin/python" -m pip install --only-binary=:all: -r scripts/health-requirements.txt
+          PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make foundation-verify
       - name: Validate event schemas and Compose configuration
         run: |
           python3 -m json.tool contracts/events/foundation-smoke.v1.schema.json >/dev/null
@@ -50,8 +54,7 @@ jobs:
           make delivery-verify
           make dev
           make idp-verify
-          curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/healthz
-          curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/readyz
+          PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make health-verify
           bash scripts/identity-verify.sh
       - name: Dependency lock gate
         if: always()

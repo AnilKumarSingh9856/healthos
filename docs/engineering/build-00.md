@@ -1,4 +1,46 @@
-# Build 00 verification checkpoint
+# Build 00 engineering foundation
+
+## Local restart on 2026-12-16
+
+The checkout began clean on `backend-dev` at `09a1f58`. This checkpoint covers the local working tree. The previous checkpoint below describes an older stack. ADR 0010 supersedes the Keycloak decision. This run exercised the foundation separately from all identity-provider configuration.
+
+### API decisions
+
+Keep the existing modular monolith, Go 1.27.5, net/http, Chi v5 transport and explicit registration per ADRs 0006 and 0007. No new runtime component or Go dependency is required. The API process owns both restricted pgx pools and runs deferred cleanup even on startup errors. The worker waits for both goroutines before closing clients and preserves concurrent failures. Koanf loads safe defaults and environment overrides. Explicit local development dotenv values stay in the configuration object. Production startup remains disabled.
+
+The [OpenAPI 3.0.3 contract](../../contracts/openapi/health.yaml) keeps the two operational probes public and unversioned.
+
+| Probe | GET result | Scope |
+| --- | --- | --- |
+| `/healthz` | 200 with `{"status":"ok"}` | Process response, independent of dependencies |
+| `/readyz` | 200 with `{"status":"ready"}` | Control and tenant pools both answered in one three-second context |
+| `/readyz` | 503 with `{"status":"unavailable"}` | Missing check, cancellation, timeout or pool failure |
+
+HEAD returns the same status and representation length with no body. The probes issue server-generated request IDs, disallow caching and MIME sniffing, and omit dependency details. Readiness covers connectivity only. A green probe cannot establish the migration level, broker health, provider availability or product authorization.
+
+### Reproduction and evidence
+
+Follow the [root instructions](../../README.md#run-build-00-locally) for the isolated smoke test. The Python requirements are test tooling only. They validate the document and live response schemas outside the application image. The workflow runs the standalone contract check before infrastructure integration and checks the ready API after startup. Required live identity and dependency lock gates remain separate.
+
+| Local check | Observed result |
+| --- | --- |
+| `make check`, `go build ./...`, `go mod tidy -diff`, `go mod verify` | Passed, including shell syntax, gofmt across tests, vet and race checks. Module files unchanged. |
+| `go test -race -count=1 -json ./...` | 88 top-level tests passed, 17 skipped, 0 failed. Skips comprised 14 PostgreSQL identity tests and 3 live provider tests without fixtures. |
+| `go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...` | No vulnerabilities reported by this scan. |
+| `golangci-lint` v2.15.0 | Zero issues under `./cmd/...`, `./internal/platform/...` and `./internal/shared/...`. The installed v2.12.2 could not read Go export data. |
+| Compose validation and API/worker builds | Passed with Docker Engine 29.1.3 and Compose v2.24.5. The standalone check uses the same Compose build cache after a slow dependency download with the legacy builder. |
+| `make foundation-verify` | Passed with no mounted credentials. Checked production rejection, OpenAPI, loopback GET/HEAD, unconfigured 503, 404/405, container healthcheck and clean SIGTERM exit. |
+| `make db-verify` and `make db-check-existing` on an isolated project | Fresh migration and repeat verification passed, including role boundaries, cross-plane denial, RLS and rollback. |
+| Live API with isolated control and tenant pools | `make health-verify` passed. Stopping only the fixture database left liveness at 200 and changed readiness to 503. Restart restored 200 on the same API process. |
+| `make kafka-verify` and `make delivery-verify` | Ordered replay and republish passed with one durable synthetic effect. |
+
+### Open acceptance criteria
+
+- The original local `make db-check-existing` failed at control migration 0007. A version-only query confirmed 0001 through 0006 were present. The checkout includes 0007 through 0010. Preserve that volume and back it up before a reviewed upgrade. The isolated installation does not establish that populated upgrades or restoration work on this volume.
+- Full lint reported six diagnostics across CORE-01. Three test response closes are unchecked, an OIDC diagnostic stage assignment is ineffective, and the PostgreSQL adapter overwrites a time argument (two related diagnostics). Identity work and live ZITADEL fixtures are outside this restart.
+- The revised workflow has not run remotely. Populated upgrade CI, image digest review, image scanning, SBOM, backup restoration, crash-before-ack, broker outage and rebalance tests, production security and release reviews remain open. No staging or live promotion is authorized.
+
+## Historical checkpoint from 2026-12-13
 
 Verification evidence recorded on 2026-12-13. This checkpoint reports local engineering checks only. It does not establish production readiness or authorize staging/live release.
 

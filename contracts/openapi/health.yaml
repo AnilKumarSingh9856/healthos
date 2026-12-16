@@ -1,58 +1,99 @@
 openapi: 3.0.3
 info:
   title: HealthOS foundation health API
-  version: 0.0.1
+  version: 0.0.2
+  description: |
+    Public operational probes. Liveness never checks dependencies. Readiness
+    checks both PostgreSQL pools within one three-second request budget.
+    It does not certify schema version, Kafka, ZITADEL or product readiness.
+    HEAD returns GET representation headers and no body. Unsupported methods
+    return 405 with Allow set to GET, HEAD. Unmatched paths return 404.
+    Router errors use the RouterError envelope. Probe results use status only.
+servers:
+  - url: http://127.0.0.1:18080
+    description: Local Compose development
+security: []
 paths:
   /healthz:
     get:
-      summary: Process liveness only
+      operationId: getLiveness
+      summary: Check whether the API process responds
       responses:
-        "200":
+        '200':
           description: Process responding
+          headers: &probeHeaders
+            X-Request-ID:
+              description: Server-generated request correlation ID
+              required: true
+              schema: { type: string, format: uuid }
+            Cache-Control:
+              required: true
+              schema: { type: string, enum: [no-store] }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, enum: [nosniff] }
+            Content-Length:
+              required: true
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [status]
                 properties:
-                  status:
-                    type: string
-                    enum: [ok]
+                  status: { type: string, enum: [ok] }
     head:
-      summary: Process liveness headers
+      operationId: headLiveness
+      summary: Check process liveness without a response body
       responses:
-        "200":
+        '200':
           description: Process responding
+          headers: *probeHeaders
   /readyz:
     get:
-      summary: Both configured PostgreSQL pools respond (not Kafka or product readiness)
+      operationId: getReadiness
+      summary: Check control and tenant PostgreSQL connectivity
       responses:
-        "200":
-          description: Database connections responsive
+        '200':
+          description: Both database connections responsive
+          headers: *probeHeaders
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [status]
                 properties:
-                  status:
-                    type: string
-                    enum: [ready]
-        "503":
-          description: Database unavailable or not configured
+                  status: { type: string, enum: [ready] }
+        '503':
+          description: Database unavailable, timed out or unconfigured
+          headers: *probeHeaders
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [status]
                 properties:
-                  status:
-                    type: string
-                    enum: [unavailable]
+                  status: { type: string, enum: [unavailable] }
     head:
-      summary: Database readiness headers
+      operationId: headReadiness
+      summary: Check database readiness without a response body
       responses:
-        "200":
-          description: Database connections responsive
-        "503":
-          description: Database unavailable
+        '200':
+          description: Both database connections responsive
+          headers: *probeHeaders
+        '503':
+          description: Database unavailable, timed out or unconfigured
+          headers: *probeHeaders
+components:
+  schemas:
+    RouterError:
+      type: object
+      required: [success, message, error_code]
+      additionalProperties: false
+      properties:
+        success: { type: boolean, enum: [false] }
+        message: { type: string, minLength: 1 }
+        error_code: { type: string, enum: [not_found, method_not_allowed, internal_error] }

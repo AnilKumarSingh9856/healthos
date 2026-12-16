@@ -3,9 +3,17 @@ export HEALTHOS_UID := $(shell id -u)
 export HEALTHOS_GID := $(shell id -g)
 .PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify idp-secrets idp-up idp-verify idp-status idp-stop identity-verify
 check:
-	cd backend/go && test -z "$$(gofmt -l cmd internal)"
+	cd backend/go && files=$$(gofmt -l cmd internal tests) && { test -z "$$files" || { echo "$$files"; exit 1; }; }
+	find scripts infrastructure -type f -name '*.sh' -exec bash -ec 'for script do bash -n "$$script"; done' _ {} +
 	cd backend/go && go vet ./...
 	cd backend/go && go test -race ./...
+
+.PHONY: foundation-verify health-verify
+foundation-verify:
+	bash scripts/foundation-verify.sh
+health-verify:
+	python3 scripts/verify-health.py --readiness 200
+
 build:
 	docker compose build
 db-secrets:

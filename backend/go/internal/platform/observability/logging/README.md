@@ -1,6 +1,6 @@
 # Structured logging
 
-**Status:** Planned — README-only; Zerolog approved, current entry points still use slog.
+The API and worker use the tested Zerolog constructor in this package.
 
 ## Responsibility
 Own construction and contextual enrichment of operational loggers. Use Zerolog behind explicit constructor dependencies; no global mutable logging configuration.

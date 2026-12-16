@@ -51,9 +51,9 @@ func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool
 	return pool, nil
 }
 
-func Check(ctx context.Context, pools ...*pgxpool.Pool) error {
-	for _, p := range pools {
-		if p == nil || p.Ping(ctx) != nil {
+func Check(ctx context.Context, control, tenant *pgxpool.Pool) error {
+	for _, p := range []*pgxpool.Pool{control, tenant} {
+		if p == nil || ctx.Err() != nil || p.Ping(ctx) != nil {
 			return errors.New("database unavailable")
 		}
 	}

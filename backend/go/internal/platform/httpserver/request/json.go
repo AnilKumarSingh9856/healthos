@@ -21,9 +21,8 @@ func DecodeObject(w http.ResponseWriter, r *http.Request, limit int64, out any) 
 			return apperror.ErrInvalidRequest
 		}
 	}
-	body := http.MaxBytesReader(w, r.Body, limit)
-	defer body.Close()
-	raw, err := io.ReadAll(body)
+	// net/http owns the incoming request body and closes it after the handler.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

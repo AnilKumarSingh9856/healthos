@@ -1,12 +1,12 @@
 # Observability
 
-**Status:** Planned — README-only
+The API and worker use structured logging. Metrics and tracing are planned.
 
 ## Responsibility
 Structured logs, metrics, trace propagation and runtime instrumentation.
 
 ## What belongs here
-logging/ using Zerolog; metrics/, tracing/ as required. Existing entry points use slog until the logging refactor is verified.
+The logging package uses Zerolog. Metrics and tracing have separate reserved directories.
 
 ## Design pattern
 Vendor-neutral instrumentation and correlation.

@@ -172,4 +172,3 @@ func TestZitadelCallbackRejectsNonceMismatch(t *testing.T) {
 		t.Fatalf("nonce mismatch was not rejected safely: HTTP %d", resp.StatusCode)
 	}
 }
-

@@ -1,6 +1,6 @@
 # Typed runtime configuration
 
-**Status:** Planned — README-only
+Implemented in `config.go` with unit tests. Set `HEALTHOS_LOAD_DOTENV=1` only for local development. File values are scoped to the configuration object. Containers and test processes reject dotenv loading, and production runtime is disabled.
 
 ## Responsibility
 Configuration for API, worker and migration processes; environment and file-based secret loading.
