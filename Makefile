@@ -2,7 +2,12 @@
 export HEALTHOS_UID := $(shell id -u)
 export HEALTHOS_GID := $(shell id -g)
 .PHONY: check dev stop status logs build db-secrets db-up db-init db-verify db-check-existing kafka-up kafka-init kafka-verify kafka-verify-restart kafka-status kafka-stop delivery-verify idp-secrets idp-up idp-verify idp-status idp-stop identity-verify
+.PHONY: lint
+lint:
+	cd backend/go && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+
 check:
+	python3 -B -m unittest discover -s scripts -p 'test_*.py'
 	cd backend/go && files=$$(gofmt -l cmd internal tests) && { test -z "$$files" || { echo "$$files"; exit 1; }; }
 	find scripts infrastructure -type f -name '*.sh' -exec bash -ec 'for script do bash -n "$$script"; done' _ {} +
 	cd backend/go && go vet ./...

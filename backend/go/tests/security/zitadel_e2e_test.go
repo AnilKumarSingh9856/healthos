@@ -183,13 +183,24 @@ func beginSyntheticAuthorizationAt(t *testing.T, env liveConfig, route, prompt s
 	return authorizationFlow{}
 }
 
+func closeResponse(t *testing.T, body io.Closer) {
+	t.Helper()
+	if err := body.Close(); err != nil {
+		t.Error("failed to close test response")
+	}
+}
+
 func callLoginAPI(t *testing.T, client *http.Client, pat, method, path string, body, result any) {
 	t.Helper()
-	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal("encode synthetic provider request")
+	var payload io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal("encode synthetic provider request")
+		}
+		payload = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequest(method, localIssuer+path, bytes.NewReader(payload))
+	req, err := http.NewRequest(method, localIssuer+path, payload)
 	if err != nil {
 		t.Fatal("prepare synthetic provider request")
 	}
@@ -199,7 +210,7 @@ func callLoginAPI(t *testing.T, client *http.Client, pat, method, path string, b
 	if err != nil {
 		t.Fatal("local provider request failed")
 	}
-	defer resp.Body.Close()
+	defer closeResponse(t, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		t.Fatalf("synthetic provider request returned HTTP %d", resp.StatusCode)
 	}
@@ -239,7 +250,7 @@ func readProfile(t *testing.T, client *http.Client) profileEnvelope {
 	if err != nil {
 		t.Fatal("read authenticated profile")
 	}
-	defer resp.Body.Close()
+	defer closeResponse(t, resp.Body)
 	var result profileEnvelope
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil || result.Data.ID == uuid.Nil || identifier.ValidatePublicID(result.Data.PublicID, identifier.UserPrefix) != nil {
 		t.Fatalf("authenticated profile failed or invalid response (HTTP %d)", resp.StatusCode)
@@ -438,7 +449,7 @@ func assertVerifiedSyntheticPhone(t *testing.T, client *http.Client) {
 	if err != nil {
 		t.Fatal("read authenticated contact list")
 	}
-	defer resp.Body.Close()
+	defer closeResponse(t, resp.Body)
 	var result struct {
 		Data []struct {
 			Type       string     `json:"type"`

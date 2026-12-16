@@ -12,7 +12,12 @@ services:
     # Local secret files are owned by the developer; Make exports their UID/GID.
     user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     secrets: [control_app, tenant_app]
-    networks: [default, database, identity_access]
+    networks:
+      default: {}
+      database: {}
+      identity_access: {}
+      logout:
+        ipv4_address: 198.51.100.2
     ports:
       - "127.0.0.1:18080:8080"
     read_only: true
@@ -211,7 +216,11 @@ services:
       - zitadel_bootstrap:/zitadel/bootstrap
       - zitadel_admin_bootstrap:/zitadel/admin-bootstrap
     secrets: [zitadel_masterkey, zitadel_runtime, zitadel_steps]
-    networks: [database, identity]
+    networks:
+      database: {}
+      identity: {}
+      logout:
+        ipv4_address: 198.51.100.3
     depends_on:
       postgres:
         condition: service_healthy
@@ -283,6 +292,13 @@ services:
     security_opt: ["no-new-privileges:true"]
 
 networks:
+  # Synthetic, non-routed TEST-NET-2 link. Only the API and issuer join.
+  # Reserve both endpoints so the callback cannot resolve to the issuer at startup.
+  logout:
+    internal: true
+    ipam:
+      config:
+        - subnet: 198.51.100.0/29
   database:
     internal: true
   events:

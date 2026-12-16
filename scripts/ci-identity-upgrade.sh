@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
-# Fresh disposable CI runner only; never reset or delete an existing database.
+# Fresh disposable runners only. Never reset or delete an existing database.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ "${GITHUB_ACTIONS:-}" == true ]] || { echo "CI fixture is only for a disposable Actions runner" >&2; exit 1; }
+if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
+  [[ ${COMPOSE_PROJECT_NAME:-} =~ ^hos001-[a-z0-9]+$ && ${HEALTHOS_DISPOSABLE:-} == 1 &&
+     ! -e .secrets && ! -L .secrets && ! -e .env && -z ${COMPOSE_FILE:-} ]] || {
+    echo "Use a clean disposable checkout with an explicit hos001-<suffix> project" >&2
+    exit 1
+  }
+  export COMPOSE_FILE=compose.yaml
+  volumes=$(docker volume ls -q)
+  if grep -Fxq "${COMPOSE_PROJECT_NAME}_postgres_data" <<< "$volumes"; then
+    echo "Refusing an existing database volume" >&2
+    exit 1
+  fi
+fi
 export HEALTHOS_UID=$(id -u) HEALTHOS_GID=$(id -g)
 make db-up
 docker compose run --rm --no-deps db-provision

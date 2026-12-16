@@ -349,7 +349,7 @@ func TestPostgresAccountLifecycleTransitionRevokesSessions(t *testing.T) {
 	if err := user.TransitionStatus(domain.AccountSuspended, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := repo.UpdateUserStatus(ctx, user, 1, user.StatusChangedAt)
+	updated, err := repo.UpdateUserStatus(ctx, user, 1)
 	if err != nil || updated.Status != domain.AccountSuspended || updated.Version != 2 {
 		t.Fatalf("suspend account: %+v %v", updated, err)
 	}

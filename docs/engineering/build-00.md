@@ -1,6 +1,92 @@
 # Build 00 engineering foundation
 
-## Local restart on 2026-12-16
+## Build 00.1 hardening on 2026-12-16
+
+This checkpoint supersedes the earlier local results below. The working tree started clean at `5f062a0` on `backend-dev`, equal to the fetched remote. The checks used Go 1.27.5, isolated Compose projects and synthetic integration accounts. The existing developer database stayed stopped. No release, original database upgrade, branch promotion or push was authorized.
+
+### CI failure and correction
+
+[Actions job 153605531312](https://github.com/AnilKumarSingh9856/healthos/actions/runs/49849770149/job/153605531312) failed at `make idp-up`. A fresh deployment reproduced HTTP 400 on OIDC app creation. The isolated provider returned gRPC code 3 and `PROJECT-msNebo`. ZITADEL v4.21.0 [validates the logout URL](https://github.com/zitadel/zitadel/blob/v4.21.0/internal/command/project_application_oidc.go#L267-L278) against its [default denylist](https://github.com/zitadel/zitadel/blob/v4.21.0/cmd/defaults.yaml#L1129-L1147). The original `api` name is unavailable before API startup and points at private Docker addresses when running. A second negative probe with the API running confirmed rejection. The [management field](https://github.com/zitadel/zitadel/blob/v4.21.0/proto/zitadel/management.proto#L9551-L9556) itself is supported.
+
+The development callback is now `http://198.51.100.2:8080/api/v1/auth/backchannel-logout`. Only the API (.2) and ZITADEL (.3) join the internal TEST-NET-2 bridge. This gives the issuer a stable, non-public destination even when provisioning precedes API startup. The link adds no port or service. The denylist, signed logout verification, browser redirect, exact issuer, S256 and audience checks remain in force. The provisioning script logs only a bounded, allowlisted error classification. It rejects configuration drift. Use an authorized provider console or management API to review and update an old registration before running the suite. A client ID alone does not prove configuration read-back.
+
+The fixed `198.51.100.0/29` range and loopback ports reserve one local stack per Docker daemon. A concurrent project failed network allocation during testing. Run fixtures sequentially on a clean daemon or use separate daemons. Stopping containers leaves the bridge allocated. Release only a disposable project's containers and networks with `docker compose --profile identity --profile events down` from its own checkout and environment. Preserve volumes and matching keys. Do not route this range externally or use this address for production.
+
+The next failure occurred in the live test. The Go helper serialized a missing session DELETE body as JSON `null`, which returned HTTP 400. Sending a bodyless request matched the existing Python fixture and the signed notification revoked exactly the tested upstream session. The workflow now executes initial provisioning and repeats it during `make dev`.
+
+### Local acceptance evidence
+
+| Check | Result |
+| --- | --- |
+| `make check`, `go vet ./...`, `gofmt -l`, `git diff --check` | Passed, including shell syntax and three offline provisioning regressions for creation/reuse, drift rejection and filtered diagnostics. |
+| `make lint` | golangci-lint v2.15.0 reported zero issues. Fixed three unchecked closes, a dead initial stage assignment and two diagnostics from the redundant status timestamp. The domain transition supplies the time. |
+| `go mod tidy -diff`, `go mod verify`, `go build ./...`, tracked lock diff | Passed in `backend/go`. Module and checksum files unchanged. The workflow still checks both after tidy. |
+| `go test -race -count=1 -json ./...` | 88 top-level passes, 0 failures. 14 database and 3 provider tests skipped without live configuration. |
+| `bash scripts/identity-verify.sh` with local test DSNs and required live mode | All 17 passed on two isolated stacks, zero skips. Restricted control runtime, separate migrator cleanup, synthetic verification, real authorization code and signed logout. Fixture cleanup passed. |
+| `go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...` | No vulnerabilities reported. |
+| Compose configuration, API and worker builds, `make foundation-verify`, `make health-verify`, `make idp-up`, `make dev`, `make idp-verify` | Passed. Verified standalone 503 and configured 200 readiness, production refusal, shutdown, both OpenAPI documents, event JSON syntax, console response, Login V2, issuer and JWKS. |
+| `bash scripts/ci-identity-upgrade.sh`, PostgreSQL restart, `make db-verify`, `make db-check-existing` | Passed on isolated fixtures. Fresh and populated histories verified below. |
+| `make kafka-verify-restart`, `make delivery-verify`, `bash scripts/kafka-recovery.sh` | Passed with synthetic events. |
+| Hosted CI | Original run failed. The edited workflow awaits a separately authorized push and a new run. |
+
+### Database review and proposed change window
+
+The original cluster had a clean shutdown and no running user of its volume. A read-only mount supplied a complete 100,567,040-byte cold archive. SHA-256 verification passed before each restore. Two separate PostgreSQL 17.12 restores used temporary storage with networking disabled. These were rehearsals. The temporary local archive contains sensitive cluster state and does not provide durable, encrypted disaster recovery.
+
+- The restored control ledger matched the repository SHA-256 values for 0001 through 0006 including original 0005. The first clone ran the existing migrator through 0010 and verified both ledgers, including tenant 0001 and 0002. Both users retained the same UUIDs, public IDs and exact issuer–subject mappings by ordered digest comparison. Historical ledger values stayed unchanged. A second restore recovered 0006 and both users.
+- A clean populated 0004 fixture exercised corrected 0005, 0006, profile corrections in 0007, phone observations in 0008, security history in 0009 and provider session binding in 0010. It checked public ID backfill, preservation of multiple identities and profile data, verified contact provenance and revocation of an ambiguous legacy session. No historical SQL or checksum changed.
+- Runtime roles could neither migrate nor access the opposite plane. RLS probes saw zero rows without context, one tenant at a time, denied cross-tenant writes and no context or data after rollback. Live repository tests included concurrency and transaction failure paths. This covers the foundation probe only.
+
+**Approval required before upgrading the original.** Review the backup location, retention, restore access, downtime, legacy session policy and rollback owner. Keep writers stopped. If the cluster has changed, take and verify a new cold backup and rehearse that exact copy. Preserve matching credentials, bootstrap volumes and master key separately. Compare the restored ledger and identity digests again. Abort on unexpected versions, drift or a failed restore.
+
+After explicit approval, confirm the project and volume, start PostgreSQL alone and run `docker compose run --rm --no-deps db-migrate` using the scoped migrators. Each migration uses an advisory lock and its own transaction. Run `make db-check-existing`, compare both ledgers and identity digests, then check readiness and synthetic sessions before reopening writes. Older sessions lack provider binding and still depend on local revocation or expiry. If checks fail, stop writers, retain the failed volume, restore the verified archive to a separate empty volume and validate 0006 with the matching application version and keys before an approved switch. Do not rewrite ledger rows or discard post-cutover writes.
+
+### Kafka recovery
+
+In an isolated checkout with its own secrets, set `COMPOSE_PROJECT_NAME=hos001-<unique lowercase alphanumeric suffix>` and `HEALTHOS_DISPOSABLE=1`. The local populated upgrade script requires a clean checkout with no secrets, custom Compose files or existing project PostgreSQL volume. Run that fixture first. Run the event commands in the table in order. The recovery script deliberately stops the broker, changes group membership and kills the isolated worker. Keep it out of shared environments.
+
+- The broker replayed both acknowledged records in order before and after recreation on retained storage. Forced republish yielded two observed offsets and one effect.
+- Group membership stabilized at one, two and one. Delivery continued across the changes. One partition limits this test to a single active partition owner.
+- An event seeded during the outage acquired a failed attempt and stayed unpublished. The worker restarted and resumed delivery after broker recovery. A claim may have to wait for its 60-second lease. Extended failures can reach quarantine after eight failed attempts.
+- A test-only transaction blocked the final observation insert inside the consumer transaction. SIGKILL before acknowledgement left no effect and no advanced group offset. Restart delivered one effect and advanced exactly one offset. The controller alone inspected locks. No production fault hook was introduced.
+
+Remaining risks include single-broker storage loss, longer outages, quarantine recovery, concurrent partition load and a crash after database commit but before offset commit. Duplicate republish exercises idempotency separately. No production durability or recovery-time guarantee follows.
+
+
+### Container and dependency review
+
+Trivy 0.77.0 scanned local Docker image archives offline with the 2026-12-16 vulnerability and Java databases. The initial Kafka scan required the Java database. The successful scan included JARs. The counts are package findings, including repeated CVEs across packages. The component column counts top-level CycloneDX entries. Digest values are observed SHA-256 registry digests or local image IDs for the two builds.
+
+| Image | Components | Critical | High | All severities | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| API | 61 | 0 | 0 | 0 | `dffb40b77fe22a5e9c6d3c712457628a44eac0c4b60485aac5573f002346b6f5` |
+| Worker | 61 | 0 | 0 | 0 | `c65f90c1a3b12f45a4766538d7cbf2601f115ed57f4849e82aa3cdd15e7f1382` |
+| postgres:17.12-bookworm | 161 | 4 | 135 | 708 | `1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7` |
+| apache/kafka:4.4.0 | 165 | 1 | 20 | 59 | `833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f` |
+| ghcr.io/zitadel/zitadel:v4.21.0 | 238 | 0 | 9 | 14 | `07029b6b0690a089f4f518f6c0ef8a9b9ec30045a2514af139de4170e7b933c4` |
+| ghcr.io/zitadel/zitadel-login:v4.21.0 | 334 | 0 | 29 | 58 | `1a549d603810df9086c54b95c30f2d1a9e38f7e85a8dc30aa650f18eb5dcf24c` |
+| traefik:v3.7.7 | 373 | 1 | 53 | 130 | `1cb3845d7a05e1473c9086351426597e911db49db382b6e4769f9b0744962ac8` |
+| golang:1.27.5-bookworm (builder) | 225 | 5 | 234 | 2407 | `d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f` |
+
+Trivy reported critical findings in Traefik (CVE-2026-88007), Kafka's brotli-libs, PostgreSQL image packages and the build image. ZITADEL and Login V2 also had high findings. Prioritize proxy exposure and vendor fixes, evaluate reachability and retest candidate images before approving digests. No image upgrades were applied. A separate Syft v1.57.2 Kafka inventory scanned with Trivy reported 22 findings including eight high. Inventory methods differ. The direct scan above remains the acceptance baseline.
+
+For reproduction, use a private output directory, export each image with `docker image save`, and use Trivy `aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36`. Preload both databases with `image --download-db-only` and `image --download-java-db-only`. Mount only the output directory and cache, run as the file owner with networking disabled during analysis, and use the following arguments for each archive.
+
+```sh
+trivy image --cache-dir /scan/cache --skip-db-update --skip-java-db-update --offline-scan \
+  --input /scan/image.tar --format json --list-all-pkgs --scanners vuln --output /scan/image.json
+trivy convert --format cyclonedx --output /scan/image.cdx.json /scan/image.json
+```
+
+The private report set includes SHA-256 checksums. Go locks verified unchanged and CI actions use commit references. Image tags remain mutable. The linter and Python tools pin their direct versions separately from application dependencies. Approval still needs digest enforcement, review of transitive tool dependencies and vulnerability triage.
+
+The API and worker run non-root with read-only roots, dropped capabilities and no privilege escalation. PostgreSQL and Kafka are internal in the base configuration. The CI override exposes a temporary loopback database port for restricted tests. No Docker socket is mounted. ZITADEL and Login V2 still run as root with DAC_OVERRIDE. The Login PAT expires in 2099, the login cookie secret enters through an environment file and complete loss of the development secret set risks generation of replacement keys. Keep secrets and bootstrap storage private, recover existing keys before startup, shorten and rotate credentials and review container privileges before release. Never print rendered secret-bearing configuration.
+
+### Decision
+
+Local functional checks passed. The developer database change, a passing remote run, image remediation, credential hardening, durable recovery controls and production review remain open. ADRs 0009 and 0010 still apply. No new service, datastore, identity provider or product scope was introduced.
+
+## Historical local restart on 2026-12-16
 
 The checkout began clean on `backend-dev` at `09a1f58`. This checkpoint covers the local working tree. The previous checkpoint below describes an older stack. ADR 0010 supersedes the Keycloak decision. This run exercised the foundation separately from all identity-provider configuration.
 

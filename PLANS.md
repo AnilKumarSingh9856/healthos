@@ -4,7 +4,9 @@ This file tracks public-safe engineering increments. Private requirements remain
 
 ## Build 00 — foundation stabilization
 
-- The 2026-12-16 restart verified standalone and database-backed API probes locally. The existing developer database stops at migration 0006. Fresh isolated database and event checks passed. Repository-wide lint and remote CI for this revision remain open.
+- Build 00.1 on 2026-12-16 reproduced Actions run 49849770149 and corrected local ZITADEL callback registration. Fresh and repeat provisioning, all 17 required live tests, full lint, race checks, health contracts and Kafka recovery passed locally. Remote CI awaits an authorized push.
+- The original developer database remains stopped at control 0006. The verified cold archive restored twice. Populated 0004 and 0006 upgrades through 0010 passed in isolation. Review the [upgrade and rollback procedure](docs/engineering/build-00.md#database-review-and-proposed-change-window) and obtain explicit approval before changing the original.
+- Eight container image scans and CycloneDX inventories completed. High and critical findings, image digest enforcement, privilege and key management review, and durable backup controls remain release blockers.
 - Production readiness and release approval remain open. See [Build 00 verification](docs/engineering/build-00.md) for evidence, limitations and outstanding checks.
 - Development-only product implementation may proceed when explicitly authorized, with synthetic data and slice-specific design and verification. This does not close Build 00 or authorize staging/main promotion.
 
@@ -15,7 +17,7 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Exclusions: credentials/password storage, custom authentication or cryptography, tenant membership, clinical records, unrestricted administration, frontend, and production deployment.
 - Design, contracts, schema, implementation, synthetic integration/security evidence and unresolved risks are recorded in the CORE-01 design and Build 01 engineering note.
 - Reconcile behavior with the approved private functional requirements before marking the slice complete. Do not publish those requirements.
-- Apply and verify migration `0005_identity_identifiers` only after the local control database is backed up; preserve existing UUIDs, contact provenance and safe session mappings. Do not start CORE-02 until CORE-01 review and applicable verification are complete.
+- The developer database already records original 0005. Preserve that checksum, existing UUIDs, contact provenance and safe session mappings. Do not start CORE-02 until CORE-01 review and applicable verification are complete.
 
 ## Promotion and release
 
@@ -44,4 +46,4 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Hosted recovery/security entry, provider password/TOTP verification, local rate limiting, transactional identity security history and explicit bounded development retention added. See docs/engineering/core-01-security-completion.md.
 - Pending CI, passkeys and external identity linking browser/provider proof, provider-wide revocation propagation, actual email delivery, recovery-code acceptance, production abuse/retention policy and full audit integration. Do not claim full CORE-01 acceptance.
 
-- Back-channel logout implementation and local provider configuration: signed notification, session binding digest, replay-safe tombstone and provider-termination integration test. Await CI. Legacy sessions and full provider-wide credential-recovery revocation remain outstanding.
+- Back-channel logout implementation and local provider configuration: signed notification, session binding digest, replay-safe tombstone and provider-termination integration test. Verified locally in Build 00.1. Await CI. Legacy sessions and full provider-wide credential-recovery revocation remain outstanding.

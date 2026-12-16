@@ -21,6 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SECRET = ROOT / ".secrets"
 ISSUER = "http://localhost:18081"
 CALLBACK = "http://localhost:18080/api/v1/auth/callback"
+LOGOUT_CALLBACK = "http://198.51.100.2:8080/api/v1/auth/backchannel-logout"
 PROJECT = "HealthOS Development API"
 APP = "HealthOS Web PKCE"
 
@@ -30,9 +31,27 @@ class ProvisionError(Exception):
 
 
 class ProviderHTTPError(ProvisionError):
-    def __init__(self, status, method, path):
+    def __init__(self, status, method, path, diagnostic=""):
         self.status = status
-        super().__init__("provider API returned HTTP " + str(status) + " for " + method + " " + path.split("?")[0])
+        operation = "OIDC application creation" if path.endswith("/apps/oidc") else "provider request"
+        super().__init__(f"{method} {operation} returned HTTP {status}{diagnostic}")
+
+
+def provider_diagnostic(response):
+    # Only translate known validation IDs. Messages, paths and bodies may contain secrets.
+    try:
+        data = json.loads(response.read(16384))
+    except (OSError, ValueError, RecursionError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    details = data.get("details")
+    message = data.get("message")
+    if (isinstance(details, list) and any(
+        isinstance(item, dict) and item.get("id") == "PROJECT-msNebo" for item in details
+    )) or (isinstance(message, str) and "(PROJECT-msNebo)" in message):
+        return " (PROJECT-msNebo: blocked back-channel logout URL)"
+    return ""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -73,7 +92,8 @@ def call(method, path, payload=None, credential="zitadel-provision.pat"):
         with OPENER.open(req, timeout=10) as response:
             return json.loads(response.read(2 << 20) or b"{}")
     except urllib.error.HTTPError as exc:
-        raise ProviderHTTPError(exc.code, method, path) from None
+        with exc:
+            raise ProviderHTTPError(exc.code, method, path, provider_diagnostic(exc)) from None
     except (OSError, ValueError):
         raise ProvisionError("provider API unavailable or returned invalid JSON") from None
 
@@ -116,7 +136,7 @@ def application():
         "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
         "devMode": True,
         "loginVersion": {"loginV2": {}},
-        "backChannelLogoutUri": "http://api:8080/api/v1/auth/backchannel-logout",
+        "backChannelLogoutUri": LOGOUT_CALLBACK,
     }
     if app is None:
         result = call("POST", apps + "/oidc", {"name": APP, **wanted})

@@ -146,8 +146,8 @@ func (r *Repository) User(ctx context.Context, id uuid.UUID) (domain.User, error
 	return u, translateError(err)
 }
 
-func (r *Repository) UpdateUserStatus(ctx context.Context, user domain.User, expectedVersion int64, now time.Time) (domain.User, error) {
-	now = user.StatusChangedAt.UTC()
+func (r *Repository) UpdateUserStatus(ctx context.Context, user domain.User, expectedVersion int64) (domain.User, error) {
+	now := user.StatusChangedAt.UTC()
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return domain.User{}, translateError(err)

@@ -4,7 +4,9 @@ cd "$(dirname "$0")/.."
 docker compose up -d --wait --wait-timeout 180 postgres
 docker compose run --rm --no-deps db-provision
 docker compose --profile identity run --rm --no-deps idp-provision
-keycloak_ids=$(docker ps -q --filter label=com.docker.compose.project=healthos --filter label=com.docker.compose.service=keycloak)
+# Never stop another project's services during an isolated verification run.
+project=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+keycloak_ids=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=keycloak)
 if [[ -n "$keycloak_ids" ]]; then docker stop $keycloak_ids >/dev/null; fi
 if ! docker compose --profile identity up -d --wait --wait-timeout 240 zitadel zitadel-login zitadel-proxy; then
   # Do not dump unfiltered provider logs or credential-bearing inspect/config output.

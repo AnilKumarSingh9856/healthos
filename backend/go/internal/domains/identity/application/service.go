@@ -254,7 +254,7 @@ func (s *Service) TransitionAccount(ctx context.Context, userID uuid.UUID, expec
 	if err := user.TransitionStatus(next, now); err != nil {
 		return domain.User{}, ErrInvalidInput
 	}
-	updated, err := s.identities.UpdateUserStatus(ctx, user, expectedVersion, now)
+	updated, err := s.identities.UpdateUserStatus(ctx, user, expectedVersion)
 	if err != nil {
 		return domain.User{}, operationError("update_user_status", err)
 	}

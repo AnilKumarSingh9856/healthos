@@ -29,6 +29,7 @@ jobs:
       - name: Shell syntax and Go checks
         run: |
           make check
+          make lint
           cd backend/go
           go build ./...
           go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
@@ -52,6 +53,8 @@ jobs:
           make db-check-existing
           make kafka-verify
           make delivery-verify
+          # Exercise both initial creation and the subsequent read-back in dev.
+          make idp-up
           make dev
           make idp-verify
           PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make health-verify

@@ -138,7 +138,7 @@ func (c *Client) Complete(ctx context.Context, transactionID, state, code string
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.httpClient)
 	token, err := c.oauth.Exchange(ctx, code, oauth2.VerifierOption(tx.Verifier))
 	if err != nil {
-		stage := "code_exchange"
+		var stage string
 		var retrieve *oauth2.RetrieveError
 		if errors.As(err, &retrieve) {
 			stage = "code_exchange_provider_error"

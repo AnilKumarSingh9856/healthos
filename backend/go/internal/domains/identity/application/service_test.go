@@ -71,7 +71,7 @@ func (f *fakeRepository) User(_ context.Context, id uuid.UUID) (domain.User, err
 	}
 	return u, nil
 }
-func (f *fakeRepository) UpdateUserStatus(_ context.Context, user domain.User, expected int64, _ time.Time) (domain.User, error) {
+func (f *fakeRepository) UpdateUserStatus(_ context.Context, user domain.User, expected int64) (domain.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	current, ok := f.users[user.ID]

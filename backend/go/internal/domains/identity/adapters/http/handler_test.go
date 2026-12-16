@@ -30,7 +30,7 @@ func (r *testRepo) ResolveOrCreate(context.Context, domain.UserIdentity, time.Ti
 	return r.user, domain.UserIdentity{}, nil
 }
 func (r *testRepo) User(context.Context, uuid.UUID) (domain.User, error) { return r.user, nil }
-func (r *testRepo) UpdateUserStatus(context.Context, domain.User, int64, time.Time) (domain.User, error) {
+func (r *testRepo) UpdateUserStatus(context.Context, domain.User, int64) (domain.User, error) {
 	return r.user, nil
 }
 func (r *testRepo) SyncPhone(context.Context, uuid.UUID, uuid.UUID, domain.PhoneObservation) error {

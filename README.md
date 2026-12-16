@@ -10,6 +10,7 @@ Use the pinned Go toolchain in `backend/go/go.mod`, Make, Bash, Docker with Comp
 
 ```bash
 make check
+make lint
 health_env=$(mktemp -d)
 python3 -m venv "$health_env"
 source "$health_env/bin/activate"
