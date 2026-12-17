@@ -265,6 +265,9 @@ func TestZitadelAuthorizationCodePKCEAndNegativeCases(t *testing.T) {
 	flow := beginSyntheticAuthorizationAt(t, env, "/api/v1/auth/register", "create")
 	completeFlow(t, flow)
 	first := readProfile(t, flow.client)
+	if first.Data.ID.Version() != 7 || first.Data.ID.Variant() != uuid.RFC4122 {
+		t.Error("first registration must return a HealthOS UUIDv7 independent of the provider fixture")
+	}
 	if first.Data.Profile.Email != env.credentials.Email {
 		t.Fatal("verified provider email was not synchronized to the application profile")
 	}

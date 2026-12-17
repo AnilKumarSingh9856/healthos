@@ -95,7 +95,7 @@ ZITADEL is approved by ADR 0010. Development infrastructure is in [infrastructur
 
 ## Identifiers
 
-Follow [ADR 0011](decisions/0011-identifiers.md): UUIDv4 internal IDs, immutable public IDs only for externally addressable resources, and separate human-readable business references. Reusable generation and parsing live in the focused [shared identifier package](../../backend/go/internal/shared/identifier/README.md); identity-specific models remain in CORE-01.
+Follow [ADR 0011](decisions/0011-identifiers.md): immutable internal UUIDs (UUIDv7 for new users, UUIDv4 for existing users and the default elsewhere), immutable public IDs only for externally addressable resources, and separate human-readable business references. Reusable generation and parsing live in the focused [shared identifier package](../../backend/go/internal/shared/identifier/README.md); identity-specific models remain in CORE-01.
 
 ## Cost-conscious infrastructure and notifications
 [ADR 0009](decisions/0009-cost-conscious-infrastructure.md) establishes the dependency and cost policy. Reuse the approved Go API/worker, PostgreSQL, Kafka and ZITADEL baseline. Keep notification orchestration in [communication](../../backend/go/internal/domains/communication/README.md), with provider connections owned by [integration](../../backend/go/internal/domains/integration/README.md) and technical delivery adapters in platform. Prefer tenant-owned provider accounts where eligible, and explicit metering/budget controls for HealthOS-managed delivery. No new runtime or paid provider without documented justification and approval. Reserved directories do not authorize infrastructure deployments.

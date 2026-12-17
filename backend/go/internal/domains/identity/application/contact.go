@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Service) Contacts(ctx context.Context, userID uuid.UUID) ([]domain.UserContact, error) {
-	if userID == uuid.Nil {
+	if !domain.ValidUserID(userID) {
 		return nil, ErrUnauthenticated
 	}
 	items, err := s.identities.Contacts(ctx, userID)

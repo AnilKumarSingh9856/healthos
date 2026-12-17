@@ -22,6 +22,36 @@ func testUser(t *testing.T, now time.Time) User {
 	return u
 }
 
+func TestUserIDVersions(t *testing.T) {
+	now := time.Now().UTC()
+	u := testUser(t, now)
+	if u.ID.Version() != 7 || !u.CanAuthenticate() {
+		t.Fatal("new account needs a valid UUIDv7")
+	}
+	u.ID = uuid.New()
+	if !u.CanAuthenticate() {
+		t.Fatal("legacy UUIDv4 account denied")
+	}
+	wrongVariant := u.ID
+	wrongVariant[8] = 0
+	for _, id := range []uuid.UUID{uuid.Nil, uuid.NameSpaceDNS, wrongVariant} {
+		u.ID = id
+		if u.CanAuthenticate() || u.TransitionStatus(AccountClosed, now) == nil {
+			t.Fatal("invalid account ID accepted")
+		}
+		if _, err := NewUserIdentity(id, "https://issuer.example", "subject", now); err == nil {
+			t.Fatal("invalid identity owner accepted")
+		}
+	}
+}
+
+func TestIdentityCandidateRequiresResolution(t *testing.T) {
+	candidate, err := NewIdentityCandidate("https://issuer.example", "subject", time.Now())
+	if err != nil || candidate.ID.Version() != 4 || candidate.UserID != uuid.Nil || candidate.CanAuthenticate() {
+		t.Fatal("candidate must have a v4 mapping ID and no authenticated owner")
+	}
+}
+
 func TestIdentityUsesTrustedIssuerSubjectAndNeverEmail(t *testing.T) {
 	now := time.Now()
 	u := testUser(t, now)

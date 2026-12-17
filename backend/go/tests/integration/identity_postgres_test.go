@@ -17,6 +17,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/tests/testkit"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,7 +36,7 @@ func TestPostgresConcurrentIdentityResolution(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			candidate, err := domain.NewUserIdentity(uuid.New(), issuer, subject, now)
+			candidate, err := domain.NewIdentityCandidate(issuer, subject, now)
 			if err != nil {
 				errs <- err
 				return
@@ -65,6 +66,10 @@ func TestPostgresConcurrentIdentityResolution(t *testing.T) {
 	}
 
 	cleanupSyntheticUser(t, cleanupPool, userID)
+	if userID.Version() != 7 || userID.Variant() != uuid.RFC4122 {
+		t.Fatal("concurrent first login did not resolve a UUIDv7 account")
+	}
+	assertUserIDImmutable(t, ctx, cleanupPool, userID)
 	var userCount, identityCount int
 	if err := p.QueryRow(ctx, `SELECT count(*) FROM healthos.users WHERE id=$1`, userID).Scan(&userCount); err != nil {
 		t.Fatal("verify synthetic user")
@@ -74,6 +79,57 @@ func TestPostgresConcurrentIdentityResolution(t *testing.T) {
 	}
 	if userCount != 1 || identityCount != 1 {
 		t.Fatalf("expected one mapping and one user; got %d and %d", userCount, identityCount)
+	}
+}
+
+func assertUserIDImmutable(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id uuid.UUID) {
+	t.Helper()
+	_, err := pool.Exec(ctx, `UPDATE healthos.users SET id=$2 WHERE id=$1`, id, uuid.New())
+	var pgErr *pgconn.PgError
+	// A foreign-key violation alone would not prove that the identifier guard ran.
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatal("database did not enforce user ID immutability")
+	}
+}
+
+func TestPostgresLegacyUserSignIn(t *testing.T) {
+	p, cleanupPool := identityTestPools(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	id, mappingID := uuid.New(), uuid.New()
+	publicID, err := identifier.NewPublicID(identifier.UserPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := application.VerifiedIdentity{
+		Issuer: "https://legacy.synthetic.invalid", Subject: uuid.NewString(),
+		Email: "legacy@example.test", EmailVerified: true,
+	}
+	if _, err := p.Exec(ctx, `INSERT INTO healthos.users(id,public_id,status) VALUES($1,$2,'active')`, id, publicID); err != nil {
+		t.Fatal("seed legacy user")
+	}
+	cleanupSyntheticUser(t, cleanupPool, id)
+	if _, err := p.Exec(ctx, `INSERT INTO healthos.user_identities(id,user_id,issuer,subject,linked_at) VALUES($1,$2,$3,$4,now())`, mappingID, id, verified.Issuer, verified.Subject); err != nil {
+		t.Fatal("seed legacy mapping")
+	}
+	if _, err := p.Exec(ctx, `INSERT INTO healthos.user_profiles(user_id,created_at,display_name,oidc_initialized) VALUES($1,now(),'Preserved',true)`, id); err != nil {
+		t.Fatal("seed legacy profile")
+	}
+	assertUserIDImmutable(t, ctx, cleanupPool, id)
+	repo := postgres.New(p)
+	service := application.NewService(repo, repo, repo, time.Hour)
+	credential, err := service.SignIn(ctx, verified, "synthetic", "127.0.0.1")
+	if err != nil {
+		t.Fatal("legacy sign-in failed")
+	}
+	user, profile, session, err := service.Authenticate(ctx, credential.Token)
+	if err != nil || user.ID != id || user.PublicID != publicID || profile.UserID != id || profile.DisplayName != "Preserved" ||
+		session.UserID != id || session.UserIdentityID != mappingID || session.ID.Version() != 4 {
+		t.Fatal("legacy sign-in changed user identifiers, profile or session ownership")
+	}
+	contacts, err := service.Contacts(ctx, id)
+	if err != nil || len(contacts) != 1 || contacts[0].UserID != id || contacts[0].ID.Version() != 4 {
+		t.Fatal("legacy contact ownership or identifier version changed")
 	}
 }
 

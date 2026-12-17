@@ -348,7 +348,7 @@ components:
       type: object
       required: [id, public_id, status, version, profile]
       properties:
-        id: { type: string, format: uuid, deprecated: true, description: Stable internal UUID retained for existing consumers during the documented contract transition. }
+        id: { type: string, format: uuid, deprecated: true, description: Stable internal UUID retained for compatibility. Existing UUIDv4 and new UUIDv7 values are valid. UUIDv7 reveals approximate generation time. Use public_id for external references. }
         public_id: { type: string, pattern: '^usr-[0123456789abcdefghjkmnpqrstvwxyz]{16}$', description: Canonical immutable public user identifier. }
         status: { type: string, enum: [pending, active, suspended, closed] }
         version: { type: integer, format: int64, minimum: 1 }

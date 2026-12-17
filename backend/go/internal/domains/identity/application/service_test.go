@@ -280,6 +280,41 @@ func TestSignInAndAuthenticateKeepsOpaqueSessionServerSide(t *testing.T) {
 	if _, ok := f.sessions[sha256.Sum256([]byte(credential.Token))]; !ok {
 		t.Fatal("repository must store token digest")
 	}
+	if user.ID.Version() != 7 || session.ID.Version() != 4 || session.UserIdentityID.Version() != 4 {
+		t.Fatal("only new user IDs should be UUIDv7")
+	}
+}
+
+func TestInvalidUserIDRejectedBeforeRepositoryAccess(t *testing.T) {
+	// No repository should be needed to reject malformed account keys.
+	s := NewService(nil, nil, nil, time.Hour)
+	ctx := t.Context()
+	for _, id := range []uuid.UUID{uuid.Nil, uuid.NameSpaceDNS} {
+		if _, _, err := s.Profile(ctx, id); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("profile: %v", err)
+		}
+		if _, err := s.UpdateProfile(ctx, id, ProfilePatch{}); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("update profile: %v", err)
+		}
+		if _, err := s.Contacts(ctx, id); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("contacts: %v", err)
+		}
+		if _, err := s.ListSessions(ctx, id); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("list sessions: %v", err)
+		}
+		if err := s.RevokeAllSessions(ctx, id); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("logout all: %v", err)
+		}
+		if err := s.RevokeSession(ctx, id, uuid.New()); !errors.Is(err, ErrNotFound) {
+			t.Errorf("revoke session: %v", err)
+		}
+		if err := s.RevokeIdentity(ctx, id, uuid.New()); !errors.Is(err, ErrNotFound) {
+			t.Errorf("revoke identity: %v", err)
+		}
+		if _, err := s.TransitionAccount(ctx, id, 1, domain.AccountSuspended); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("transition account: %v", err)
+		}
+	}
 }
 
 func TestUnverifiedEmailIsNotSaved(t *testing.T) {
@@ -432,7 +467,7 @@ func TestConcurrentFirstSignInResolvesStableInternalUser(t *testing.T) {
 			t.Fatalf("first login race created multiple users: %s and %s", want, id)
 		}
 	}
-	if len(f.users) != 1 {
+	if want.Version() != 7 || len(f.users) != 1 {
 		t.Fatalf("created %d users", len(f.users))
 	}
 }

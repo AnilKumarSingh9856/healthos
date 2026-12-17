@@ -72,11 +72,7 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 		return SessionCredential{}, ErrInvalidInput
 	}
 	now := s.now().UTC()
-	candidateUserID, err := identifier.NewUUID()
-	if err != nil {
-		return SessionCredential{}, operationError("generate_identity_owner_id", err)
-	}
-	identity, err := domain.NewUserIdentity(candidateUserID, verified.Issuer, verified.Subject, now)
+	identity, err := domain.NewIdentityCandidate(verified.Issuer, verified.Subject, now)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalidIdentity) {
 			return SessionCredential{}, ErrInvalidInput
@@ -97,7 +93,7 @@ func (s *Service) SignIn(ctx context.Context, verified VerifiedIdentity, userAge
 	if !resolved.CanAuthenticate() {
 		return SessionCredential{}, domain.ErrRevokedIdentity
 	}
-	if !user.CanAuthenticate() {
+	if !user.CanAuthenticate() || resolved.UserID != user.ID {
 		return SessionCredential{}, domain.ErrInactiveUser
 	}
 	if verified.Phone != nil {
@@ -197,13 +193,16 @@ func (s *Service) RevokeCurrent(ctx context.Context, token string) error {
 
 // RevokeAllSessions invalidates all application sessions owned by the authenticated account.
 func (s *Service) RevokeAllSessions(ctx context.Context, userID uuid.UUID) error {
-	if userID == uuid.Nil {
+	if !domain.ValidUserID(userID) {
 		return ErrUnauthenticated
 	}
 	return operationError("revoke_all_sessions", s.sessions.RevokeAllSessions(ctx, userID, s.now().UTC()))
 }
 
 func (s *Service) ListSessions(ctx context.Context, userID uuid.UUID) ([]domain.ApplicationSession, error) {
+	if !domain.ValidUserID(userID) {
+		return nil, ErrUnauthenticated
+	}
 	items, err := s.sessions.Sessions(ctx, userID, s.now().UTC())
 	if err != nil {
 		return nil, operationError("list_sessions", err)
@@ -212,7 +211,7 @@ func (s *Service) ListSessions(ctx context.Context, userID uuid.UUID) ([]domain.
 }
 
 func (s *Service) RevokeSession(ctx context.Context, ownerID, sessionID uuid.UUID) error {
-	if ownerID == uuid.Nil || sessionID == uuid.Nil {
+	if !domain.ValidUserID(ownerID) || sessionID == uuid.Nil {
 		return ErrNotFound
 	}
 	owned, err := s.sessions.RevokeSession(ctx, ownerID, sessionID, s.now().UTC())
@@ -226,6 +225,9 @@ func (s *Service) RevokeSession(ctx context.Context, ownerID, sessionID uuid.UUI
 }
 
 func (s *Service) Profile(ctx context.Context, userID uuid.UUID) (domain.User, domain.UserProfile, error) {
+	if !domain.ValidUserID(userID) {
+		return domain.User{}, domain.UserProfile{}, ErrUnauthenticated
+	}
 	user, err := s.identities.User(ctx, userID)
 	if errors.Is(err, ErrNotFound) || err == nil && !user.CanAuthenticate() {
 		return domain.User{}, domain.UserProfile{}, ErrUnauthenticated
@@ -243,6 +245,9 @@ func (s *Service) Profile(ctx context.Context, userID uuid.UUID) (domain.User, d
 // TransitionAccount applies a lifecycle transition using optimistic concurrency.
 // No HTTP route exposes this operation until an authorized account-management module exists.
 func (s *Service) TransitionAccount(ctx context.Context, userID uuid.UUID, expectedVersion int64, next domain.AccountStatus) (domain.User, error) {
+	if !domain.ValidUserID(userID) {
+		return domain.User{}, ErrInvalidInput
+	}
 	user, err := s.identities.User(ctx, userID)
 	if err != nil {
 		return domain.User{}, operationError("load_user", err)
@@ -263,13 +268,16 @@ func (s *Service) TransitionAccount(ctx context.Context, userID uuid.UUID, expec
 
 // RevokeIdentity is an internal use case; it is not currently exposed over HTTP.
 func (s *Service) RevokeIdentity(ctx context.Context, userID, identityID uuid.UUID) error {
-	if userID == uuid.Nil || identityID == uuid.Nil {
+	if !domain.ValidUserID(userID) || identityID == uuid.Nil {
 		return ErrNotFound
 	}
 	return operationError("revoke_identity", s.identities.RevokeIdentity(ctx, userID, identityID, s.now().UTC()))
 }
 
 func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, patch ProfilePatch) (domain.UserProfile, error) {
+	if !domain.ValidUserID(userID) {
+		return domain.UserProfile{}, ErrUnauthenticated
+	}
 	profile, err := s.profiles.Profile(ctx, userID)
 	if err != nil {
 		return domain.UserProfile{}, operationError("load_profile", err)

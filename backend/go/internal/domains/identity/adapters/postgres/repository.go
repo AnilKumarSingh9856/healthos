@@ -29,15 +29,7 @@ func New(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
 func (r *Repository) ResolveOrCreate(ctx context.Context, candidate domain.UserIdentity, now time.Time) (domain.User, domain.UserIdentity, error) {
 	for attempt := 0; attempt < publicIDCollisionRetries; attempt++ {
-		publicID, err := identifier.NewPublicID(identifier.UserPrefix)
-		if err != nil {
-			return domain.User{}, domain.UserIdentity{}, translateError(err)
-		}
-		newUser, err := domain.NewUser(publicID, now)
-		if err != nil {
-			return domain.User{}, domain.UserIdentity{}, translateError(err)
-		}
-		user, identity, err := r.resolveOrCreate(ctx, candidate, newUser, now)
+		user, identity, err := r.resolveOrCreate(ctx, candidate, now)
 		if !errors.Is(err, errPublicIDCollision) {
 			return user, identity, err
 		}
@@ -45,7 +37,7 @@ func (r *Repository) ResolveOrCreate(ctx context.Context, candidate domain.UserI
 	return domain.User{}, domain.UserIdentity{}, apperror.Wrap(errPublicIDCollision, apperror.CodeConflict)
 }
 
-func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserIdentity, newUser domain.User, now time.Time) (domain.User, domain.UserIdentity, error) {
+func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserIdentity, now time.Time) (domain.User, domain.UserIdentity, error) {
 	var user domain.User
 	var identity domain.UserIdentity
 	tx, err := r.pool.Begin(ctx)
@@ -90,7 +82,14 @@ func (r *Repository) resolveOrCreate(ctx context.Context, candidate domain.UserI
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return user, identity, translateError(err)
 	}
-	user = newUser
+	publicID, err := identifier.NewPublicID(identifier.UserPrefix)
+	if err != nil {
+		return user, identity, translateError(err)
+	}
+	user, err = domain.NewUser(publicID, now)
+	if err != nil {
+		return user, identity, translateError(err)
+	}
 	identity.ID = candidate.ID
 	identity.UserID = user.ID
 	identity.Issuer, identity.Subject = candidate.Issuer, candidate.Subject

@@ -14,7 +14,7 @@ Domain-first modular monolith; ports and adapters where they clarify responsibil
 ## Boundary rules
 Native net/http server with Chi v5 routing; PostgreSQL authoritative; Kafka asynchronous. ZITADEL is the approved IdP; no RabbitMQ or ZooKeeper. Keep Chi in transport packages; approved config/log/validation libraries in their platform adapters. No new Go module per domain.
 
-Use [ADR 0011](../../docs/architecture/decisions/0011-identifiers.md) for immutable internal UUIDv4 IDs and public IDs. Shared random generation/validation belongs in `internal/shared/identifier`; keep business references distinct.
+Use [ADR 0011](../../docs/architecture/decisions/0011-identifiers.md) for immutable internal UUIDs and public IDs. New user accounts receive UUIDv7. Preserve UUIDv4 user keys and other entities’ existing strategies. Shared generation belongs in `internal/shared/identifier`. Keep business references distinct.
 
 ## Completion evidence
 Go formatting, vet, race, build, vulnerability checks, lockfile, contract and integration gates.

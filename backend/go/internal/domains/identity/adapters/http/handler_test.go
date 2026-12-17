@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -188,6 +189,32 @@ func TestAuthenticationRequiresServerSession(t *testing.T) {
 	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestMePreservesLegacyAndNewUserIDs(t *testing.T) {
+	v7, err := identifier.NewUUIDv7()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uuid.UUID{uuid.New(), v7} {
+		h, repo, token := testHandler(t)
+		repo.user.ID, repo.profile.UserID, repo.session.UserID = id, id, id
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, req)
+		var body struct {
+			Success bool `json:"success"`
+			Data    struct {
+				ID       string `json:"id"`
+				PublicID string `json:"public_id"`
+			} `json:"data"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil ||
+			!body.Success || body.Data.ID != id.String() || body.Data.PublicID != repo.user.PublicID {
+			t.Fatalf("unexpected /me identifiers for UUIDv%d", id.Version())
+		}
 	}
 }
 

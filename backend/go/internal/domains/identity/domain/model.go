@@ -49,7 +49,7 @@ func NewUser(publicID string, now time.Time) (User, error) {
 	if err := identifier.ValidatePublicID(publicID, identifier.UserPrefix); err != nil {
 		return User{}, ErrInvalidIdentity
 	}
-	id, err := identifier.NewUUID()
+	id, err := identifier.NewUUIDv7()
 	if err != nil {
 		return User{}, err
 	}
@@ -57,12 +57,17 @@ func NewUser(publicID string, now time.Time) (User, error) {
 	return User{ID: id, PublicID: publicID, Status: AccountActive, StatusChangedAt: now, CreatedAt: now, UpdatedAt: now, Version: 1}, nil
 }
 
+// ValidUserID accepts both legacy UUIDv4 and newly issued UUIDv7 account keys.
+func ValidUserID(id uuid.UUID) bool {
+	return id.Variant() == uuid.RFC4122 && (id.Version() == 4 || id.Version() == 7)
+}
+
 func (u User) CanAuthenticate() bool {
-	return u.ID != uuid.Nil && identifier.ValidatePublicID(u.PublicID, identifier.UserPrefix) == nil && u.Status == AccountActive
+	return ValidUserID(u.ID) && identifier.ValidatePublicID(u.PublicID, identifier.UserPrefix) == nil && u.Status == AccountActive
 }
 
 func (u *User) TransitionStatus(next AccountStatus, now time.Time) error {
-	if u == nil || u.ID == uuid.Nil || u.Status == AccountClosed || !validAccountStatus(next) || next == u.Status {
+	if u == nil || !ValidUserID(u.ID) || u.Status == AccountClosed || !validAccountStatus(next) || next == u.Status {
 		return ErrInvalidTransition
 	}
 	allowed := (u.Status == AccountPending && (next == AccountActive || next == AccountSuspended || next == AccountClosed)) ||
@@ -123,13 +128,23 @@ type UserIdentity struct {
 }
 
 func NewUserIdentity(userID uuid.UUID, issuer, subject string, now time.Time) (UserIdentity, error) {
+	if !ValidUserID(userID) {
+		return UserIdentity{}, ErrInvalidIdentity
+	}
+	identity, err := NewIdentityCandidate(issuer, subject, now)
+	if err != nil {
+		return UserIdentity{}, err
+	}
+	identity.UserID = userID
+	return identity, nil
+}
+
+// NewIdentityCandidate leaves ownership unset until issuer and subject are resolved.
+func NewIdentityCandidate(issuer, subject string, now time.Time) (UserIdentity, error) {
 	parsed, err := url.Parse(issuer)
 	secure := parsed != nil && parsed.Scheme == "https"
 	loopbackDev := parsed != nil && parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || func() bool { ip := net.ParseIP(parsed.Hostname()); return ip != nil && ip.IsLoopback() }())
 	if err != nil || !secure && !loopbackDev || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || strings.TrimSpace(subject) == "" || utf8.RuneCountInString(issuer) > 2048 || utf8.RuneCountInString(subject) > 512 {
-		return UserIdentity{}, ErrInvalidIdentity
-	}
-	if userID == uuid.Nil {
 		return UserIdentity{}, ErrInvalidIdentity
 	}
 	id, err := identifier.NewUUID()
@@ -137,11 +152,11 @@ func NewUserIdentity(userID uuid.UUID, issuer, subject string, now time.Time) (U
 		return UserIdentity{}, err
 	}
 	now = now.UTC()
-	return UserIdentity{ID: id, UserID: userID, Issuer: issuer, Subject: subject, Status: IdentityActive, LinkedAt: now, CreatedAt: now, UpdatedAt: now}, nil
+	return UserIdentity{ID: id, Issuer: issuer, Subject: subject, Status: IdentityActive, LinkedAt: now, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 func (i UserIdentity) CanAuthenticate() bool {
-	return i.ID != uuid.Nil && i.Status == IdentityActive && i.RevokedAt == nil
+	return i.ID != uuid.Nil && ValidUserID(i.UserID) && i.Status == IdentityActive && i.RevokedAt == nil
 }
 
 type UserProfile struct {
@@ -163,7 +178,7 @@ type UserProfile struct {
 }
 
 func (p UserProfile) Validate() error {
-	if p.UserID == uuid.Nil || utf8.RuneCountInString(p.GivenName) > 100 || runeLength(p.MiddleName) > 100 || runeLength(p.FamilyName) > 100 || utf8.RuneCountInString(p.DisplayName) > 200 || runeLength(p.PreferredName) > 100 || utf8.RuneCountInString(p.Email) > 254 || p.Locale == "" || p.Timezone == "" {
+	if !ValidUserID(p.UserID) || utf8.RuneCountInString(p.GivenName) > 100 || runeLength(p.MiddleName) > 100 || runeLength(p.FamilyName) > 100 || utf8.RuneCountInString(p.DisplayName) > 200 || runeLength(p.PreferredName) > 100 || utf8.RuneCountInString(p.Email) > 254 || p.Locale == "" || p.Timezone == "" {
 		return ErrInvalidProfile
 	}
 	if _, err := language.Parse(p.Locale); err != nil {
@@ -208,7 +223,7 @@ type UserContact struct {
 }
 
 func NewUserContact(userID uuid.UUID, kind ContactType, value string, label *string, now time.Time) (UserContact, error) {
-	if userID == uuid.Nil || label != nil && utf8.RuneCountInString(*label) > 80 {
+	if !ValidUserID(userID) || label != nil && utf8.RuneCountInString(*label) > 80 {
 		return UserContact{}, ErrInvalidContact
 	}
 	normalized, err := NormalizeContact(kind, value)
@@ -306,5 +321,5 @@ type ApplicationSession struct {
 }
 
 func (s ApplicationSession) ActiveAt(now time.Time) bool {
-	return s.ID != uuid.Nil && s.UserID != uuid.Nil && s.UserIdentityID != uuid.Nil && s.RevokedAt == nil && now.Before(s.ExpiresAt)
+	return s.ID != uuid.Nil && ValidUserID(s.UserID) && s.UserIdentityID != uuid.Nil && s.RevokedAt == nil && now.Before(s.ExpiresAt)
 }

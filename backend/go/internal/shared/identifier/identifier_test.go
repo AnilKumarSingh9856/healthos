@@ -3,7 +3,10 @@ package identifier
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 type failedReader struct{}
@@ -59,5 +62,32 @@ func TestUUIDGenerationIsV4(t *testing.T) {
 	id, err := NewUUID()
 	if err != nil || id == [16]byte{} || id.Version() != 4 || id.Variant() != 1 {
 		t.Fatalf("UUIDv4 generation failed: %s %v", id, err)
+	}
+}
+
+func TestConcurrentUUIDv7Generation(t *testing.T) {
+	const workers, perWorker = 16, 256
+	ids := make(chan uuid.UUID, workers*perWorker)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range perWorker {
+				id, err := NewUUIDv7()
+				if err != nil || id == uuid.Nil || id.Version() != 7 || id.Variant() != uuid.RFC4122 {
+					t.Errorf("UUIDv7 generation failed: %v", err)
+					return
+				}
+				ids <- id
+			}
+		})
+	}
+	wg.Wait()
+	close(ids)
+	seen := make(map[uuid.UUID]struct{}, workers*perWorker)
+	for id := range ids {
+		seen[id] = struct{}{}
+	}
+	if len(seen) != workers*perWorker {
+		t.Fatalf("expected %d distinct UUIDv7s, got %d", workers*perWorker, len(seen))
 	}
 }

@@ -13,7 +13,7 @@ This file tracks public-safe engineering increments. Private requirements remain
 ## Build 01 — CORE-01 Universal Identity
 
 - Status: synthetic development CI passed at c8e50f3 (Actions 49480667463); live startup, OIDC provisioning, populated migrations and required identity tests verified. Remaining product/security acceptance and subsequent increment verification are open.
-- Scope: permanent UUIDv4 internal IDs and public resource IDs per ADR 0011; trusted issuer/subject mappings; personal profile, contacts and account lifecycle; identity-bound server-side sessions; ZITADEL OIDC Authorization Code with PKCE; own-profile and session APIs.
+- Scope: permanent user IDs (new UUIDv7, existing UUIDv4) and public resource IDs per ADR 0011; trusted issuer/subject mappings; personal profile, contacts and account lifecycle; identity-bound server-side sessions; ZITADEL OIDC Authorization Code with PKCE; own-profile and session APIs.
 - Exclusions: credentials/password storage, custom authentication or cryptography, tenant membership, clinical records, unrestricted administration, frontend, and production deployment.
 - Design, contracts, schema, implementation, synthetic integration/security evidence and unresolved risks are recorded in the CORE-01 design and Build 01 engineering note.
 - Reconcile behavior with the approved private functional requirements before marking the slice complete. Do not publish those requirements.
@@ -47,3 +47,12 @@ This file tracks public-safe engineering increments. Private requirements remain
 - Pending CI, passkeys and external identity linking browser/provider proof, provider-wide revocation propagation, actual email delivery, recovery-code acceptance, production abuse/retention policy and full audit integration. Do not claim full CORE-01 acceptance.
 
 - Back-channel logout implementation and local provider configuration: signed notification, session binding digest, replay-safe tombstone and provider-termination integration test. Verified locally in Build 00.1. Await CI. Legacy sessions and full provider-wide credential-recovery revocation remain outstanding.
+
+## CORE-01 user UUIDv7 amendment — 2026-12-17
+
+- Approved and implemented for new `users.id` values only. [ADR 0011](docs/architecture/decisions/0011-identifiers.md#uuidv7-for-new-users) records the time-based ordering rationale and timestamp exposure. Index locality is a design goal. No performance benchmark was run.
+- Resolve the verified provider mapping before creating an account. The shared `identifier.NewUUIDv7` delegates to the existing `google/uuid.NewV7()`. The domain accepts RFC-variant UUIDv4 and UUIDv7 user keys. Keep existing primary keys, foreign keys, PostgreSQL `uuid`, Go `uuid.UUID`, public IDs and all other identifier generators unchanged. No migration or dependency changes.
+- Preserve the deprecated `/api/v1/me` UUID for existing clients. New references use `public_id`. A UUIDv7 can disclose generation time. Neither ID authorizes access.
+- Local verification passed with Go 1.27.5. The race detector covered 93 top-level unit tests. Ten additional runs of concurrent UUID generation (4,096 IDs per run) and concurrent first sign-in passed. `make check`, `make lint` (v2.15.0), build, module verification, tidy diff and `govulncheck` v1.10.0 passed. The identity OpenAPI document differs only in the description of `MeData.id`. Both OpenAPI documents validated.
+- Separate disposable Compose projects passed fresh installation and populated control 0004 → 0010 migration checks. The required race-enabled live suite passed 15 PostgreSQL and 3 ZITADEL tests with zero skips on the fresh stack. Tests covered UUIDv4 sign-in and related rows, UUIDv7 registration, immutable keys, 24 simultaneous resolutions of one mapping, session revocation and OIDC rejection cases. Synthetic provider cleanup passed.
+- The original development database was untouched. Hosted CI, production readiness and promotion remain open. No CORE-02 work is authorized by this amendment.
