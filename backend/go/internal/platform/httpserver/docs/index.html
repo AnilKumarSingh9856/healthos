@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HealthOS API reference</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/docs/swagger-ui.css">
+  <link rel="stylesheet" href="/docs/docs.css">
+  <script defer src="/docs/swagger-ui-bundle.js"></script>
+  <script defer src="/docs/init.js"></script>
+</head>
+<body>
+  <header>
+    <nav aria-label="API reference">
+      <strong>HealthOS <span>API reference</span></strong>
+      <label>API
+        <select id="spec">
+          <option value="/openapi/identity.yaml">Identity</option>
+          <option value="/openapi/health.yaml">Health</option>
+        </select>
+      </label>
+      <a id="yaml" href="/openapi/identity.yaml">OpenAPI YAML</a>
+      <a class="login" href="/api/v1/auth/login?return_to=/docs">Sign in with ZITADEL</a>
+    </nav>
+  </header>
+  <aside>
+    <strong>Local development</strong> Use synthetic data only. “Try it out” sends real requests using your browser session.
+    <a href="/api/v1/auth/register?return_to=/docs">Register</a> or
+    <a href="/api/v1/auth/recover?return_to=/docs">recover your account</a> through ZITADEL.
+  </aside>
+  <main id="swagger-ui"></main>
+</body>
+</html>

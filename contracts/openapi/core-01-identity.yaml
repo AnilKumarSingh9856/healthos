@@ -12,10 +12,19 @@ info:
     dependency_unavailable, request_timeout, request_canceled and internal_error.
     A canceled request is not written to after its context is canceled.
 servers:
-  - url: http://localhost:18080
+  - url: /
+    description: Current origin
+tags:
+  - name: Profile and contacts
+  - name: Sessions
+  - name: Sign-in and registration
+    description: Use the links above to open ZITADEL in your browser.
+  - name: Provider callbacks
+    description: ZITADEL handles these requests during sign-in and session termination.
 paths:
   /api/v1/auth/login:
     get:
+      tags: [Sign-in and registration]
       summary: Begin ZITADEL Authorization Code flow with PKCE
       parameters:
         - in: query
@@ -29,6 +38,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/recover:
     get:
+      tags: [Sign-in and registration]
       summary: Start fresh hosted authentication for account recovery
       description: ZITADEL presents its recovery option. No account identifier is accepted by HealthOS and no account-existence response is returned. Rate limited.
       parameters:
@@ -41,6 +51,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/register:
     get:
+      tags: [Sign-in and registration]
       summary: Begin provider-hosted personal account registration
       description: Starts the same Authorization Code and PKCE transaction as login, with OIDC prompt=create. Credentials and verification remain with ZITADEL. The callback requires a verified email before establishing an application session.
       parameters:
@@ -55,6 +66,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/callback:
     get:
+      tags: [Provider callbacks]
       summary: Complete OIDC authorization code callback
       description: Requires a valid verified provider email for application access. Unverified, missing or invalid email claims receive a generic authentication denial.
       parameters:
@@ -75,6 +87,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/logout:
     post:
+      tags: [Sessions]
       summary: Revoke current application session
       security: [{ applicationSession: [] }]
       description: Requires exact same-origin Origin header.
@@ -87,6 +100,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/backchannel-logout:
     post:
+      tags: [Provider callbacks]
       summary: Accept a signed ZITADEL session termination notification
       description: Requires verified issuer, audience, signature, expiry, iat, jti, logout event, exact subject and sid. Rejects nonce. Idempotently revokes only sessions bound to that provider session, not all devices. No cookie authentication.
       requestBody:
@@ -105,6 +119,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/logout-all:
     post:
+      tags: [Sessions]
       summary: Revoke all application sessions belonging to the caller
       security: [{ applicationSession: [] }]
       description: Requires exact same-origin Origin header. Revokes all existing HealthOS application sessions, including the current one. Does not revoke upstream ZITADEL SSO sessions or prevent a subsequent new login.
@@ -117,6 +132,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/me:
     get:
+      tags: [Profile and contacts]
       summary: Get authenticated user's own personal profile
       security: [{ applicationSession: [] }]
       responses:
@@ -151,6 +167,7 @@ paths:
         '504': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
     head:
+      tags: [Profile and contacts]
       summary: Get headers for the authenticated user's own profile
       security: [{ applicationSession: [] }]
       responses:
@@ -160,6 +177,7 @@ paths:
         '504': { description: Timeout; response body omitted for HEAD. }
         default: { description: Error response body omitted for HEAD. }
     patch:
+      tags: [Profile and contacts]
       summary: Update allowlisted personal profile fields
       security: [{ applicationSession: [] }]
       description: Requires exact same-origin Origin header. Email, contact verification, avatar, and account status cannot be changed here. Unknown JSON properties are rejected. Omitted fields remain unchanged; null clears nullable name fields and an explicitly empty scalar name clears that value. Every update uses optimistic compare-and-swap against the loaded profile version. Supplying the returned version additionally rejects a client request based on stale profile data; omission remains supported for existing clients.
@@ -192,6 +210,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/me/contacts:
     get:
+      tags: [Profile and contacts]
       summary: List the caller's active contact information
       description: Phone verification is the last observed provider proof, refreshed on successful OIDC login. No credentials or provider mapping IDs are returned. Contacts are not authorization factors.
       security: [{ applicationSession: [] }]
@@ -221,6 +240,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/me/security-settings:
     get:
+      tags: [Profile and contacts]
       summary: Redirect to provider-managed security settings
       description: Authenticated entry point for password and supported authentication method management. Does not itself change credentials or establish MFA assurance.
       security: [{ applicationSession: [] }]
@@ -230,6 +250,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/me/contact-settings:
     get:
+      tags: [Profile and contacts]
       summary: Redirect to the provider's self-service contact settings
       description: Only the fixed configured provider URL is used. Adding, changing, resending and verifying phone numbers occurs in the provider; sign in again to synchronize HealthOS.
       security: [{ applicationSession: [] }]
@@ -239,6 +260,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /api/v1/me/sessions:
     get:
+      tags: [Sessions]
       summary: List caller's active application sessions
       security: [{ applicationSession: [] }]
       responses:
@@ -252,6 +274,7 @@ paths:
         '504': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
     head:
+      tags: [Sessions]
       summary: Get headers for the caller's active sessions
       security: [{ applicationSession: [] }]
       responses:
@@ -262,6 +285,7 @@ paths:
         default: { description: Error response body omitted for HEAD. }
   /api/v1/me/sessions/{sessionID}:
     delete:
+      tags: [Sessions]
       summary: Revoke a session owned by the caller
       security: [{ applicationSession: [] }]
       description: Requires exact same-origin Origin header. Unknown and other-user session IDs share the same not-found response.

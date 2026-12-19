@@ -19,7 +19,7 @@ if ! docker compose up -d --build --wait --wait-timeout 120 api; then
   # Report only the application's known sanitized startup messages, not raw logs.
   docker compose logs --no-color --tail 100 api 2>&1 | python3 -c '
 import json, sys
-allowed = {"configuration invalid", "logger configuration invalid", "control database configuration failed", "tenant database configuration failed", "OIDC configuration failed", "identity HTTP configuration failed", "api starting", "api failed"}
+allowed = {"configuration invalid", "logger configuration invalid", "API documentation unavailable", "control database configuration failed", "tenant database configuration failed", "OIDC configuration failed", "identity HTTP configuration failed", "api starting", "api failed"}
 for line in sys.stdin:
     raw = line.partition("|")[2].strip()
     if raw in allowed:

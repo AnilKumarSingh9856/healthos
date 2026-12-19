@@ -16,12 +16,12 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def request(port, method, path):
+def request(port, method, path, limit=4096):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         connection.request(method, path, headers={"X-Request-ID": "untrusted"})
         response = connection.getresponse()
-        return response.status, response.headers, response.read(4096)
+        return response.status, response.headers, response.read(limit)
     finally:
         connection.close()
 
@@ -89,9 +89,30 @@ def verify(port, readiness):
     print(f"Health OpenAPI and live GET, HEAD, 404, 405 checks passed (readiness {readiness}).")
 
 
+def verify_docs(port):
+    root = Path(__file__).resolve().parents[1] / "contracts/openapi"
+    for name, source in (("identity", "core-01-identity.yaml"), ("health", "health.yaml")):
+        spec = (root / source).read_bytes()
+        validate(yaml.safe_load(spec))
+        path = f"/openapi/{name}.yaml"
+        status, headers, body = request(port, "GET", path, len(spec) + 1)
+        require(status == 200 and headers.get_content_type() == "application/yaml", f"Missing {path}")
+        require(body == spec, f"Served {path} differs from {source}")
+    for path, media in (("/docs", "text/html"), ("/docs/init.js", "text/javascript"),
+                        ("/docs/swagger-ui-bundle.js", "text/javascript"), ("/docs/swagger-ui.css", "text/css"),
+                        ("/docs/docs.css", "text/css")):
+        status, headers, body = request(port, "HEAD", path)
+        require(status == 200 and headers.get_content_type() == media, f"Missing {path}")
+        require(not body and int(headers["Content-Length"]) > 0, f"Invalid HEAD for {path}")
+    print("Swagger UI assets and both served OpenAPI contracts passed.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=18080)
     parser.add_argument("--readiness", type=int, choices=(200, 503), required=True)
+    parser.add_argument("--docs", action="store_true")
     args = parser.parse_args()
     verify(args.port, args.readiness)
+    if args.docs:
+        verify_docs(args.port)

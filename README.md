@@ -22,6 +22,12 @@ The standalone smoke test builds and stops its own API container on a temporary 
 
 See [Build 00 verification](docs/engineering/build-00.md) for the tested configuration and open gates.
 
+## Local API documentation
+
+On a fresh or approved development database, run `make dev` and open [Swagger UI](http://localhost:18080/docs). This command applies database migrations. Use the [reviewed upgrade procedure](docs/engineering/build-00.md#database-review-and-proposed-change-window) before starting an older database.
+
+Select **Identity** or **Health**. Use **Sign in with ZITADEL** for authenticated requests with a synthetic account. See the [OpenAPI guide](contracts/openapi/README.md#swagger-ui-in-development) for session testing and contract verification.
+
 ## Backend directory guide
 
 See [Backend architecture and directory map](docs/architecture/backend-structure.md) for the documented target layout, existing-to-target transition, ownership boundaries and design patterns. README-only directories are planned, not implemented. Confidential product requirements remain private.

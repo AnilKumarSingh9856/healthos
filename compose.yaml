@@ -12,6 +12,8 @@ services:
     # Local secret files are owned by the developer; Make exports their UID/GID.
     user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     secrets: [control_app, tenant_app]
+    volumes:
+      - ./contracts/openapi:/docs/openapi:ro
     networks:
       default: {}
       database: {}

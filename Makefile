@@ -17,7 +17,7 @@ check:
 foundation-verify:
 	bash scripts/foundation-verify.sh
 health-verify:
-	python3 scripts/verify-health.py --readiness 200
+	python3 scripts/verify-health.py --readiness 200 --docs
 
 build:
 	docker compose build

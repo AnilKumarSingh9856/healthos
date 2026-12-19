@@ -80,7 +80,13 @@ func run() int {
 	}
 	var ready httpserver.Readiness
 	var identityRoutes httpserver.RouteRegistrar
+	var docsRoutes httpserver.RouteRegistrar
 	if cfg.Container {
+		docsRoutes, err = httpserver.DevelopmentDocs(cfg.Environment, os.DirFS("/docs"))
+		if err != nil {
+			logger.Error().Msg("API documentation unavailable")
+			return 1
+		}
 		control, err := database.OpenLocal(context.Background(), "control", cfg.Container)
 		if err != nil {
 			reason := "pool_initialization"
@@ -137,7 +143,7 @@ func run() int {
 	}
 	handler := httpserver.NewWithPanicObserver(ready, func(ctx context.Context) {
 		logger.Error().Str("request_id", httpserver.RequestID(ctx)).Msg("HTTP handler panic")
-	}, identityRoutes)
+	}, identityRoutes, docsRoutes)
 	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

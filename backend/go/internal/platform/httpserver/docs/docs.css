@@ -1,0 +1,17 @@
+body { margin: 0; color: #203442; font: 1rem/1.5 system-ui, sans-serif; }
+header { background: #102d3b; color: white; }
+nav, aside { max-width: 1460px; margin: auto; padding: 16px 20px; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
+nav strong { margin-right: auto; font-size: 1.2rem; }
+nav span { margin-left: .5rem; font-weight: 400; color: #b1cfda; }
+nav a { color: white; }
+nav select, .login { padding: 8px 14px; border-radius: 5px; font: inherit; }
+nav select { margin-left: 6px; min-width: 150px; }
+.login { background: #93e7d4; color: #102d3b; text-decoration: none; font-weight: 600; }
+.login:hover { background: #c2f6ea; }
+aside { font-size: .93rem; border-bottom: 1px solid #d3dde3; }
+aside strong { color: #056557; margin-right: .6rem; }
+aside a { color: #065e80; }
+.swagger-ui .info { margin: 28px 0; }
+.swagger-ui .info .title { font-size: clamp(1.55rem, 4vw, 2rem); }
+.swagger-ui .opblock .opblock-summary-path { overflow-wrap: anywhere; }

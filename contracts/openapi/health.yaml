@@ -10,13 +10,14 @@ info:
     return 405 with Allow set to GET, HEAD. Unmatched paths return 404.
     Router errors use the RouterError envelope. Probe results use status only.
 servers:
-  - url: http://127.0.0.1:18080
-    description: Local Compose development
+  - url: /
+    description: Current origin
 security: []
 paths:
   /healthz:
     get:
       operationId: getLiveness
+      tags: [Health checks]
       summary: Check whether the API process responds
       responses:
         '200':
@@ -45,6 +46,7 @@ paths:
                   status: { type: string, enum: [ok] }
     head:
       operationId: headLiveness
+      tags: [Health checks]
       summary: Check process liveness without a response body
       responses:
         '200':
@@ -53,6 +55,7 @@ paths:
   /readyz:
     get:
       operationId: getReadiness
+      tags: [Health checks]
       summary: Check control and tenant PostgreSQL connectivity
       responses:
         '200':
@@ -79,6 +82,7 @@ paths:
                   status: { type: string, enum: [unavailable] }
     head:
       operationId: headReadiness
+      tags: [Health checks]
       summary: Check database readiness without a response body
       responses:
         '200':
