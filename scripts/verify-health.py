@@ -16,12 +16,12 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def request(port, method, path, limit=4096):
+def request(port, method, path):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         connection.request(method, path, headers={"X-Request-ID": "untrusted"})
         response = connection.getresponse()
-        return response.status, response.headers, response.read(limit)
+        return response.status, response.headers, response.read(4096)
     finally:
         connection.close()
 
