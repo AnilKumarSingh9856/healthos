@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/audit"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
 	"github.com/google/uuid"
 )
@@ -20,11 +21,10 @@ const (
 )
 
 type User struct {
-	ID        uuid.UUID
-	PublicID  string
-	Status    AccountStatus
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID       uuid.UUID
+	PublicID string
+	Status   AccountStatus
+	audit.Timestamps
 }
 
 func NewUser(publicID string, now time.Time) (User, error) {
@@ -35,8 +35,12 @@ func NewUser(publicID string, now time.Time) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	now = now.UTC()
-	return User{ID: id, PublicID: publicID, Status: AccountActive, CreatedAt: now, UpdatedAt: now}, nil
+	return User{
+		ID:         id,
+		PublicID:   publicID,
+		Status:     AccountActive,
+		Timestamps: audit.NewTimestamps(now),
+	}, nil
 }
 
 // ValidUserID accepts both legacy UUIDv4 and newly issued UUIDv7 account keys.
