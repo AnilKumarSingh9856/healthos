@@ -2,10 +2,46 @@
 
 ## Go package conventions
 
-The Go module lives in `backend/go`. Wire the process in `cmd/api`. Keep Chi in HTTP transport and database calls in PostgreSQL adapters. The identity domain owns the [user model](../../backend/go/internal/domains/identity/domain/model.go). Add packages when a use case needs them. Keep domain rules independent of transport, configuration and storage.
+The monorepo builds one API. See [ADR 0012](decisions/0012-modular-monolith.md) for ownership and deployment decisions.
 
-Use the shared [identifier policy](decisions/0011-identifiers.md) and follow the [infrastructure policy](decisions/0009-cost-conscious-infrastructure.md).
+```text
+backend/go/
+  cmd/api/                            process entry point
+  internal/
+    app/                              startup, wiring, healthcheck, shutdown
+    modules/identity/
+      internal/domain/                user model and invariant tests
+      migrations/                     identity changes from version 0012
+    platform/
+      config/ database/ logging/ validation/
+      httpserver/response/            transport and JSON contracts
+    shared/apperror/                  stable errors
+    shared/identifier/                UUIDs and public IDs
+  migrations/control/                 bootstrap and immutable history
+  migrations/tenant/                  bootstrap and isolation fixture
+  tests/architecture/                 import rules
+contracts/openapi/                     health contract
+infrastructure/postgres/               provisioning, migration runner and checks
+```
+
+Go restricts imports of the [user model](../../backend/go/internal/modules/identity/internal/domain/user.go) to identity. Create module entry points and contracts when a use case needs them. Wire concrete dependencies through constructors. Interfaces belong to consumers. Keep public inputs and outputs independent of internal models. Pass request contexts through use cases and adapters.
+
+Domain code owns invariants. Application code owns authorization, use cases and transactions. Keep Chi in HTTP adapters and pgx in storage adapters or pool setup. Keep shared packages independent of modules. Architecture tests inspect direct production imports. Review contracts, SQL access and transitive dependencies separately.
+
+## Migration from the previous layout
+
+Paths below are relative to `backend/go`.
+
+| Previous | Current |
+| --- | --- |
+| `cmd/api/main.go` | Entry point retained, startup and shutdown moved to `internal/app/app.go` |
+| `internal/domains/identity/domain/model.go` and test | `internal/modules/identity/internal/domain/user.go` and test |
+| `internal/platform/observability/logging/logger.go` and test | `internal/platform/logging/logger.go` and test |
+| `internal/platform/config` and `validation` | Same paths, typed environment reads and explicit validator construction |
+| `migrations/control/0011_users.up.sql` | Unchanged, followed by `internal/modules/identity/migrations/0012_identity_schema.up.sql` |
+
+The runner applies historical control migrations followed by identity migrations using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts both directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
 
 ## Verification for Go changes
 
-Run `make check`, `make lint`, then `go mod verify` and `go build ./...` from the Go module. Verify Docker startup and the live contract for HTTP changes. Exercise migrations on fresh and populated databases, including replay, permissions and rollback. Report any checks that did not run.
+Run `make check`, `make lint` and `make db-verify` at the root. Run `go mod verify`, `go build ./...` and `go test ./...` from the Go module. Verify live health responses with and without database connectivity. Exercise fresh installation, populated upgrade, replay, permissions and rollback. Report unexecuted checks.

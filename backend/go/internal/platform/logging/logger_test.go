@@ -12,7 +12,7 @@ func TestNewEmitsJSONWithServiceAndLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger.Debug().Msg("started")
+	logger.Debug("started")
 	var entry map[string]any
 	if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
 		t.Fatal(err)

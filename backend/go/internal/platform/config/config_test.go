@@ -66,6 +66,7 @@ func TestLoadRejectsInvalidEnvironmentAndHTTPAddress(t *testing.T) {
 		value string
 	}{
 		{name: "environment", key: "HEALTHOS_ENVIRONMENT", value: "staging"},
+		{name: "container", key: "HEALTHOS_CONTAINER", value: "invalid"},
 		{name: "http address", key: "HEALTHOS_HTTP_ADDRESS", value: "not a host:port"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

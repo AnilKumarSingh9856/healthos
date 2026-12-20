@@ -6,6 +6,7 @@ COPY go.mod ./
 COPY go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
+COPY tests ./tests
 RUN test "$(go version | cut -d ' ' -f 3)" = go1.27.5 && go mod download && go mod verify && go vet ./... && go test ./...
 RUN CGO_ENABLED=0 go build -trimpath -o /healthos-api ./cmd/api
 FROM scratch

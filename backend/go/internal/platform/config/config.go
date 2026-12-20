@@ -2,37 +2,26 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strconv"
-	"strings"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 	"github.com/joho/godotenv"
-	"github.com/knadh/koanf/providers/env/v2"
-	"github.com/knadh/koanf/v2"
 )
 
-const envPrefix = "HEALTHOS_"
-
 type Config struct {
-	Environment string     `koanf:"environment" validate:"required,oneof=development test production"`
-	Container   bool       `koanf:"container"`
-	HTTP        HTTPConfig `koanf:"http" validate:"required"`
-	Log         LogConfig  `koanf:"log" validate:"required"`
+	Environment string `validate:"required,oneof=development test production"`
+	Container   bool
+	HTTP        HTTPConfig `validate:"required"`
+	Log         LogConfig  `validate:"required"`
 }
 
 type HTTPConfig struct {
-	Address string `koanf:"address" validate:"required,hostname_port"`
+	Address string `validate:"required,hostname_port"`
 }
 
 type LogConfig struct {
-	Level string `koanf:"level" validate:"required,oneof=trace debug info warn error fatal"`
-}
-
-func configKey(key string) string {
-	key = strings.ToLower(strings.TrimPrefix(key, envPrefix))
-	return strings.ReplaceAll(key, "_", ".")
+	Level string `validate:"required,oneof=trace debug info warn error fatal"`
 }
 
 // Load reads an optional local development file without changing the process
@@ -42,13 +31,7 @@ func Load() (Config, error) {
 }
 
 func load(dotenvPath string) (Config, error) {
-	k := koanf.New(".")
-	if err := k.Set("environment", "development"); err != nil {
-		return Config{}, fmt.Errorf("set environment default: %w", err)
-	}
-	if err := k.Set("log.level", "info"); err != nil {
-		return Config{}, fmt.Errorf("set log level default: %w", err)
-	}
+	var file map[string]string
 	dotenv := os.Getenv("HEALTHOS_LOAD_DOTENV") == "1"
 	if dotenv {
 		if environment := os.Getenv("HEALTHOS_ENVIRONMENT"); environment != "" && environment != "development" {
@@ -63,26 +46,27 @@ func load(dotenvPath string) (Config, error) {
 		if err != nil {
 			return Config{}, errors.New("explicit local dotenv file could not be loaded")
 		}
-		for key, value := range values {
-			if strings.HasPrefix(key, envPrefix) {
-				if err := k.Set(configKey(key), value); err != nil {
-					return Config{}, errors.New("invalid local dotenv configuration")
-				}
-			}
+		file = values
+	}
+	get := func(key, fallback string) string {
+		if v, ok := os.LookupEnv(key); ok {
+			return v
 		}
+		if v, ok := file[key]; ok {
+			return v
+		}
+		return fallback
 	}
-	if err := k.Load(env.Provider(".", env.Opt{
-		Prefix: envPrefix,
-		TransformFunc: func(key, value string) (string, any) {
-			return configKey(key), value
-		},
-	}), nil); err != nil {
-		return Config{}, errors.New("environment configuration could not be loaded")
-	}
-
 	var cfg Config
-	if err := k.Unmarshal("", &cfg); err != nil {
-		return Config{}, fmt.Errorf("configuration decoding failed: %w", err)
+	cfg.Environment = get("HEALTHOS_ENVIRONMENT", "development")
+	cfg.Log.Level = get("HEALTHOS_LOG_LEVEL", "info")
+	cfg.HTTP.Address = get("HEALTHOS_HTTP_ADDRESS", "")
+	if raw := get("HEALTHOS_CONTAINER", ""); raw != "" {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, errors.New("invalid container flag")
+		}
+		cfg.Container = value
 	}
 	if dotenv && (cfg.Container || cfg.Environment != "development") {
 		return Config{}, errors.New("dotenv requires local development")
@@ -96,7 +80,7 @@ func load(dotenvPath string) (Config, error) {
 			cfg.HTTP.Address = ":8080"
 		}
 	}
-	if err := validation.Struct(cfg); err != nil {
+	if err := validation.New().Struct(cfg); err != nil {
 		return Config{}, errors.New("configuration is invalid")
 	}
 	return cfg, nil

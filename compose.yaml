@@ -73,6 +73,7 @@ services:
     volumes:
       - ./infrastructure/postgres:/ops:ro
       - ./backend/go/migrations:/migrations:ro
+      - ./backend/go/internal/modules/identity/migrations:/modules/identity:ro
     secrets: [control_migrator, tenant_migrator]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

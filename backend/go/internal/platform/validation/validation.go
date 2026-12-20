@@ -7,9 +7,7 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-var instance = newValidator()
-
-func newValidator() *validator.Validate {
+func New() *validator.Validate {
 	validate := validator.New(validator.WithRequiredStructEnabled())
 	validate.RegisterTagNameFunc(func(field reflect.StructField) string {
 		name := strings.SplitN(field.Tag.Get("json"), ",", 2)[0]
@@ -22,10 +20,4 @@ func newValidator() *validator.Validate {
 		return field.Name
 	})
 	return validate
-}
-
-// Struct validates boundary configuration and request structs. Domain
-// invariants remain owned by the domain layer.
-func Struct(value any) error {
-	return instance.Struct(value)
 }
