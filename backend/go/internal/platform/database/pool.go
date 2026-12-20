@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -58,29 +57,4 @@ func Check(ctx context.Context, control, tenant *pgxpool.Pool) error {
 		}
 	}
 	return nil
-}
-
-// InTx rolls back on callback failure or panic, and uses a bounded cleanup context.
-func InTx(ctx context.Context, p *pgxpool.Pool, fn func(pgx.Tx) error) error {
-	tx, err := p.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = Rollback(tx) }()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// Rollback releases a transaction even if its original request was canceled.
-// A committed or already rolled-back transaction needs no further cleanup.
-func Rollback(tx pgx.Tx) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	err := tx.Rollback(ctx)
-	if errors.Is(err, pgx.ErrTxClosed) {
-		return nil
-	}
-	return err
 }

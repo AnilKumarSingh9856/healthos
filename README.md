@@ -1,33 +1,26 @@
 # HealthOS
 
-Engineering foundation — synthetic development data only. No clinical or production deployment authorized.
+Local development uses a Go API and PostgreSQL in Docker. Authentication is pending. There are no account endpoints or credential stores.
 
-Development flow: `backend-dev` → `staging` → `main`. See [CONTRIBUTING.md](CONTRIBUTING.md). Main is reserved for approved live releases. Confidential documents, secrets and patient data must remain outside this public repository.
+## Run locally
 
-## Run Build 00 locally
+Use Docker Compose v2, Make, Bash, Python 3 and OpenSSL as a non-root user. Use synthetic data only.
 
-Use the pinned Go toolchain in `backend/go/go.mod`, Make, Bash, Docker with Compose v2, GNU timeout and Python 3 with venv. Run these commands from the repository root.
-
-```bash
-make check
-make lint
-health_env=$(mktemp -d)
-python3 -m venv "$health_env"
-source "$health_env/bin/activate"
-python3 -m pip install --only-binary=:all: -r scripts/health-requirements.txt
-make foundation-verify
+```sh
+make dev
+curl http://127.0.0.1:18080/healthz
+curl http://127.0.0.1:18080/readyz
+make stop
 ```
 
-The standalone smoke test builds and stops its own API container on a temporary loopback port. Liveness returns 200 and unconfigured readiness returns 503. To explore the probes directly, run `go -C backend/go run ./cmd/api` with the default local configuration and visit [liveness](http://127.0.0.1:8080/healthz) or [readiness](http://127.0.0.1:8080/readyz). For a running Compose API with both PostgreSQL pools, `make health-verify` checks port 18080 and expects readiness 200.
+`make dev` prepares local database secrets, provisions restricted roles, runs migrations and builds the API. Keep the ignored `.secrets/` files with their database volume. PostgreSQL has no published host port. The [health contract](contracts/openapi/health.yaml) covers GET and HEAD. Readiness checks the control and tenant pools.
 
-See [Build 00 verification](docs/engineering/build-00.md) for the tested configuration and open gates.
+## Existing development databases
 
-## Local API documentation
+Back up the database and stop old application processes before upgrading. Control migration 0011 replaces retired versions 0002 through 0010 for fresh installations. On upgrade it archives the prior control schema in `legacy_control`, revokes application access and copies IDs, status and timestamps into `healthos.users`. Only users from version 0004 need public IDs assigned. Archived data stays on disk. Existing Docker resources for retired services are outside this setup.
 
-On a fresh or approved development database, run `make dev` and open [Swagger UI](http://localhost:18080/docs). This command applies database migrations. Use the [reviewed upgrade procedure](docs/engineering/build-00.md#database-review-and-proposed-change-window) before starting an older database.
+## Verification
 
-Select **Identity** or **Health**. Use **Sign in with ZITADEL** for authenticated requests with a synthetic account. See the [OpenAPI guide](contracts/openapi/README.md#swagger-ui-in-development) for session testing and contract verification.
+Run `make check` and `make lint` with Go 1.27.5. Run `make db-verify` for migration, privilege, user constraint and tenant isolation checks. For live HTTP checks, install `scripts/health-requirements.txt` in a virtual environment and run `make foundation-verify` and `make health-verify` with the development API running.
 
-## Backend directory guide
-
-See [Backend architecture and directory map](docs/architecture/backend-structure.md) for the documented target layout, existing-to-target transition, ownership boundaries and design patterns. README-only directories are planned, not implemented. Confidential product requirements remain private.
+See [backend conventions](docs/architecture/backend-structure.md) and [contributing](CONTRIBUTING.md). Production, security, recovery and release reviews remain open.

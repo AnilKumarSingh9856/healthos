@@ -12,7 +12,6 @@ jobs:
     timeout-minutes: 25
     env:
       GOTOOLCHAIN: local
-      COMPOSE_FILE: compose.yaml:infrastructure/ci/compose.yaml
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,27 +37,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/health-contract"
           "$RUNNER_TEMP/health-contract/bin/python" -m pip install --only-binary=:all: -r scripts/health-requirements.txt
           PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make foundation-verify
-      - name: Validate event schemas and Compose configuration
+      - name: Verify database, migration replay and API
         run: |
-          python3 -m json.tool contracts/events/foundation-smoke.v1.schema.json >/dev/null
-          python3 -m json.tool contracts/events/foundation-delivery.v1.schema.json >/dev/null
-          make db-secrets
-          make idp-secrets
-          docker compose --profile events --profile identity config -q
-          docker compose build
-      - name: Database and event integration
-        run: |
-          bash scripts/ci-identity-upgrade.sh
-          docker compose restart postgres
-          make db-check-existing
-          make kafka-verify
-          make delivery-verify
-          # Exercise both initial creation and the subsequent read-back in dev.
-          make idp-up
+          docker compose --profile tools config -q
+          make db-verify
           make dev
-          make idp-verify
+          make db-check-existing
           PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make health-verify
-          bash scripts/identity-verify.sh
       - name: Dependency lock gate
         if: always()
         working-directory: backend/go

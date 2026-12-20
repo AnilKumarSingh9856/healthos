@@ -5,7 +5,7 @@ info:
   description: |
     Public operational probes. Liveness never checks dependencies. Readiness
     checks both PostgreSQL pools within one three-second request budget.
-    It does not certify schema version, Kafka, ZITADEL or product readiness.
+    It does not certify schema version or product readiness.
     HEAD returns GET representation headers and no body. Unsupported methods
     return 405 with Allow set to GET, HEAD. Unmatched paths return 404.
     Router errors use the RouterError envelope. Probe results use status only.

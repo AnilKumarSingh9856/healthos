@@ -48,16 +48,10 @@ if (( count == 0 )); then
     fi
   done <<< "$volume_names"
   if [[ "$volume_exists" == true ]]; then
-    # Compose declares all volumes together, so starting Kafka may create an
-    # empty PostgreSQL volume before database secrets are generated. Permit
-    # only a genuinely empty volume; failed inspection stays fail-closed.
     inspection_image=postgres:17.12-bookworm
-    if ! docker image inspect "$inspection_image" >/dev/null 2>&1 &&
-      ! docker image inspect apache/kafka:4.4.0 >/dev/null 2>&1; then
+    if ! docker image inspect "$inspection_image" >/dev/null 2>&1; then
       echo "Cannot inspect existing PostgreSQL volume without a local helper image." >&2
       exit 1
-    elif ! docker image inspect "$inspection_image" >/dev/null 2>&1; then
-      inspection_image=apache/kafka:4.4.0
     fi
     set +e
     inspection_result=$(docker run --rm --network none \

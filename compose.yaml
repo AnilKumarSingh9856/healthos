@@ -5,21 +5,12 @@ services:
       context: ./backend/go
     environment:
       HEALTHOS_CONTAINER: "1"
-      HEALTHOS_OIDC_ISSUER: http://localhost:18081
-      HEALTHOS_OIDC_CLIENT_ID: "${HEALTHOS_OIDC_CLIENT_ID:-}"
-      HEALTHOS_OIDC_REDIRECT_URL: http://localhost:18080/api/v1/auth/callback
-      HEALTHOS_OIDC_SESSION_HOURS: "12"
     # Local secret files are owned by the developer; Make exports their UID/GID.
     user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
     secrets: [control_app, tenant_app]
-    volumes:
-      - ./contracts/openapi:/docs/openapi:ro
     networks:
       default: {}
       database: {}
-      identity_access: {}
-      logout:
-        ipv4_address: 198.51.100.2
     ports:
       - "127.0.0.1:18080:8080"
     read_only: true
@@ -34,22 +25,6 @@ services:
       timeout: 3s
       retries: 3
     stop_grace_period: 15s
-  worker:
-    profiles: [events]
-    build:
-      context: ./backend/go
-    entrypoint: ["/healthos-worker"]
-    environment:
-      HEALTHOS_CONTAINER: "1"
-    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
-    secrets: [control_app]
-    networks: [database, events]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
-    restart: "on-failure:5"
-    stop_grace_period: 35s
   postgres:
     image: postgres:17.12-bookworm
     environment:
@@ -120,200 +95,11 @@ services:
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: [/tmp]
-  kafka:
-    image: apache/kafka:4.4.0
-    profiles: [events]
-    networks: [events]
-    environment:
-      CLUSTER_ID: aGVhbHRob3MtZGV2LTAwMQ
-      KAFKA_NODE_ID: "1"
-      KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
-      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      KAFKA_DELETE_TOPIC_ENABLE: "false"
-      KAFKA_DEFAULT_REPLICATION_FACTOR: "1"
-      KAFKA_MIN_INSYNC_REPLICAS: "1"
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
-      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
-      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
-      KAFKA_LOG_RETENTION_HOURS: "24"
-      KAFKA_LOG_RETENTION_BYTES: "268435456"
-      KAFKA_LOG_SEGMENT_BYTES: "16777216"
-      KAFKA_HEAP_OPTS: "-Xms512m -Xmx768m"
-      # Temporary upstream JRE security mitigation; review when fixed images ship.
-      KAFKA_OPTS: "-XX:-UseBASE64Intrinsics"
-    volumes:
-      - kafka_data:/var/lib/kafka/data
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 2g
-    healthcheck:
-      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms64m -Xmx192m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null"]
-      interval: 30s
-      timeout: 20s
-      retries: 6
-      start_period: 30s
-    stop_grace_period: 45s
-  idp-provision:
-    image: postgres:17.12-bookworm
-    profiles: [identity]
-    user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
-    networks: [database]
-    environment:
-      PGHOST: postgres
-      PGCONNECT_TIMEOUT: "5"
-    entrypoint: ["bash", "/idp/provision.sh"]
-    volumes:
-      - ./infrastructure/zitadel:/idp:ro
-      - ./infrastructure/postgres:/ops:ro
-    secrets: [db_admin, zitadel_db]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    read_only: true
-    tmpfs: [/tmp]
-  zitadel:
-    image: ghcr.io/zitadel/zitadel:v4.21.0
-    profiles: [identity]
-    user: "0"
-    command: ["start-from-init", "--config", "/run/secrets/zitadel_runtime", "--steps", "/run/secrets/zitadel_steps", "--masterkeyFile", "/run/secrets/zitadel_masterkey", "--tlsMode", "disabled"]
-    environment:
-      ZITADEL_PORT: "8080"
-      ZITADEL_EXTERNALDOMAIN: localhost
-      ZITADEL_EXTERNALPORT: "18081"
-      ZITADEL_EXTERNALSECURE: "false"
-      ZITADEL_TLS_ENABLED: "false"
-      ZITADEL_FIRSTINSTANCE_ORG_NAME: HealthOS Development
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: healthos-admin
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_FIRSTNAME: HealthOS
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME: Development Admin
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: admin@healthos.localhost
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "true"
-      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel/bootstrap/login-client.pat
-      ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel/admin-bootstrap/provision.pat
-      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: healthos-dev-provisioner
-      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: HealthOS development provisioning
-      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
-      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: HealthOS Login V2
-      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
-      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_ALLOWREGISTER: "true"
-      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_IGNOREUNKNOWNUSERNAMES: "true"
-      ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_HIDEPASSWORDRESET: "false"
-      ZITADEL_DEFAULTINSTANCE_LOCKOUTPOLICY_MAXPASSWORDATTEMPTS: "10"
-      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "true"
-      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:18081/ui/v2/login/
-      ZITADEL_OIDC_DEFAULTLOGINURLV2: http://localhost:18081/ui/v2/login/login?authRequest=
-      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: http://localhost:18081/ui/v2/login/logout?post_logout_redirect=
-      ZITADEL_LOGSTORE_ACCESS_STDOUT_ENABLED: "false"
-    volumes:
-      - zitadel_bootstrap:/zitadel/bootstrap
-      - zitadel_admin_bootstrap:/zitadel/admin-bootstrap
-    secrets: [zitadel_masterkey, zitadel_runtime, zitadel_steps]
-    networks:
-      database: {}
-      identity: {}
-      logout:
-        ipv4_address: 198.51.100.3
-    depends_on:
-      postgres:
-        condition: service_healthy
-    mem_limit: 1536m
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "/app/zitadel", "ready"]
-      interval: 10s
-      timeout: 30s
-      retries: 12
-      start_period: 30s
-    cap_drop: [ALL]
-    # Development only: read owner-only host secret files as the official root image user.
-    cap_add: [DAC_OVERRIDE]
-    security_opt: ["no-new-privileges:true"]
-    stop_grace_period: 45s
-  zitadel-login:
-    image: ghcr.io/zitadel/zitadel-login:v4.21.0
-    user: "0"
-    profiles: [identity]
-    environment:
-      ZITADEL_API_URL: http://zitadel:8080
-      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
-      EMAIL_VERIFICATION: "true"
-      ZITADEL_SERVICE_USER_TOKEN_FILE: /zitadel/bootstrap/login-client.pat
-      CUSTOM_REQUEST_HEADERS: Host:localhost:18081,X-Forwarded-Proto:http
-    volumes:
-      - zitadel_bootstrap:/zitadel/bootstrap:ro
-    secrets:
-      - source: zitadel_login_env
-        target: /.env-file/.env
-    networks: [identity, identity_access]
-    mem_limit: 512m
-    restart: unless-stopped
-    depends_on:
-      zitadel:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "/bin/sh", "-c", "node /app/healthcheck.mjs http://localhost:3000/ui/v2/login/healthy"]
-      interval: 15s
-      timeout: 5s
-      retries: 6
-      start_period: 30s
-    cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
-    security_opt: ["no-new-privileges:true"]
-  zitadel-proxy:
-    image: traefik:v3.7.7
-    profiles: [identity]
-    command: ["--entrypoints.web.address=:8080", "--providers.file.filename=/etc/traefik/dynamic.yaml", "--providers.file.watch=true", "--ping=true", "--ping.entrypoint=web", "--accesslog=false", "--log.level=INFO"]
-    volumes:
-      - ./infrastructure/zitadel/traefik-dynamic.yaml:/etc/traefik/dynamic.yaml:ro
-    networks: [identity, identity_access]
-    ports:
-      - "127.0.0.1:18081:8080"
-    mem_limit: 128m
-    restart: unless-stopped
-    depends_on:
-      zitadel:
-        condition: service_healthy
-      zitadel-login:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "traefik", "healthcheck", "--ping"]
-      interval: 15s
-      timeout: 5s
-      retries: 4
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-
 networks:
-  # Synthetic, non-routed TEST-NET-2 link. Only the API and issuer join.
-  # Reserve both endpoints so the callback cannot resolve to the issuer at startup.
-  logout:
-    internal: true
-    ipam:
-      config:
-        - subnet: 198.51.100.0/29
   database:
     internal: true
-  events:
-    internal: true
-  identity:
-    internal: true
-  identity_access:
-    driver: bridge
 volumes:
   postgres_data:
-  kafka_data:
-  zitadel_bootstrap:
-  zitadel_admin_bootstrap:
 secrets:
   db_admin:
     file: ./.secrets/db_admin
@@ -325,15 +111,3 @@ secrets:
     file: ./.secrets/tenant_migrator
   tenant_app:
     file: ./.secrets/tenant_app
-  zitadel_db:
-    file: ./.secrets/zitadel_db
-  zitadel_admin:
-    file: ./.secrets/zitadel_admin
-  zitadel_masterkey:
-    file: ./.secrets/zitadel_masterkey
-  zitadel_runtime:
-    file: ./.secrets/zitadel_runtime.yaml
-  zitadel_steps:
-    file: ./.secrets/zitadel_steps.yaml
-  zitadel_login_env:
-    file: ./.secrets/zitadel-login.env
