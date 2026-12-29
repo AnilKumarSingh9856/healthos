@@ -12,7 +12,12 @@ for plane in control tenant; do
     db_psql "$role" "$db" "$role" --single-transaction --file="/migrations/$plane/0001_foundation.up.sql"
     db_psql "$role" "$db" "$role" --single-transaction -c "SELECT pg_advisory_xact_lock(728002); ALTER TABLE healthos.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
   fi
-  for file in /migrations/"$plane"/*.up.sql; do
+  files=(/migrations/"$plane"/*.up.sql)
+  if [[ "$plane" == control ]]; then
+    files+=(/modules/identity/*.up.sql)
+  fi
+  for file in "${files[@]}"; do
+    [[ -f "$file" ]] || { echo "Missing migrations for $plane" >&2; exit 1; }
     name=$(basename "$file")
     [[ "$name" =~ ^([0-9]{4})_[a-z0-9_]+\.up\.sql$ ]] || exit 1
     version=$((10#${BASH_REMATCH[1]}))

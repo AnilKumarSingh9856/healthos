@@ -30,3 +30,34 @@ echo "Database connectivity, restricted roles and cross-plane access checks pass
 
 db_psql tenant_app healthos_tenant tenant_app --file=/ops/verify-rls.sql
 echo "Synthetic RLS and transaction rollback checks completed."
+
+assert_denied control_app healthos_control "UPDATE identity.users SET status = 'closed';"
+assert_denied control_app healthos_control "UPDATE healthos.users SET public_id = 'usr-0000000000000000';"
+db_psql control_app healthos_control control_app <<'SQL'
+BEGIN;
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_namespace WHERE nspname = 'legacy_control'
+               AND has_schema_privilege(current_user, oid, 'USAGE')) THEN
+        RAISE EXCEPTION 'unexpected archive access';
+    END IF;
+    INSERT INTO healthos.users (id, public_id, status)
+        VALUES ('01930000-0000-7000-8000-000000000001', 'usr-0123456789abcdef', 'active');
+    IF NOT EXISTS (SELECT FROM identity.users WHERE public_id = 'usr-0123456789abcdef') THEN
+        RAISE EXCEPTION 'legacy insert missing from identity schema';
+    END IF;
+    BEGIN
+        INSERT INTO identity.users (id, public_id, status)
+            VALUES ('01930000-0000-7000-8000-000000000002', 'usr-0123456789abcdef', 'active');
+        RAISE EXCEPTION 'duplicate public ID accepted';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO identity.users (id, public_id, status)
+            VALUES ('01930000-0000-7000-8000-000000000003', 'invalid', 'pending');
+        RAISE EXCEPTION 'invalid public ID accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
+ROLLBACK;
+SQL

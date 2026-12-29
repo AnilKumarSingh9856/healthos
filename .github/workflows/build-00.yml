@@ -25,29 +25,25 @@ jobs:
         run: |
           go mod tidy
           go mod verify
-      - name: Shell syntax and Go checks
+      - name: Shell syntax, Go and architecture checks
         run: |
-          find scripts infrastructure -type f -name '*.sh' -exec bash -n {} \;
           make check
+          make lint
           cd backend/go
           go build ./...
           go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-      - name: Validate event schemas and Compose configuration
+      - name: Verify standalone API and health OpenAPI contract
         run: |
-          python3 -m json.tool contracts/events/foundation-smoke.v1.schema.json >/dev/null
-          python3 -m json.tool contracts/events/foundation-delivery.v1.schema.json >/dev/null
-          make db-secrets
-          docker compose --profile events config -q
-      - name: Database and event integration
+          python3 -m venv "$RUNNER_TEMP/health-contract"
+          "$RUNNER_TEMP/health-contract/bin/python" -m pip install --only-binary=:all: -r scripts/health-requirements.txt
+          PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make foundation-verify
+      - name: Verify database, migration replay and API
         run: |
+          docker compose --profile tools config -q
           make db-verify
-          docker compose restart postgres
-          make db-check-existing
-          make kafka-verify
-          make delivery-verify
           make dev
-          curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/healthz
-          curl --retry 15 --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:18080/readyz
+          make db-check-existing
+          PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make health-verify
       - name: Dependency lock gate
         if: always()
         working-directory: backend/go

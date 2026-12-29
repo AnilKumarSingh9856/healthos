@@ -1,0 +1,4 @@
+# Test tooling only. Install in a virtual environment outside the repository.
+openapi-spec-validator==0.7.2
+openapi-schema-validator==0.6.3
+PyYAML==6.0.5

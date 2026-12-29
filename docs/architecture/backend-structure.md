@@ -1,94 +1,56 @@
-# Backend architecture and directory map
+# Backend structure
 
-**Status:** Owner-requested directory reservation; implementation and release gates remain unchanged. This is a public-safe technical scaffold, not the confidential product specification or 104-module register.
+## Go package conventions
 
-## Navigation
-- [Go backend](../../backend/go/README.md)
-- [Entry points](../../backend/go/cmd/README.md)
-- [Bootstrap](../../backend/go/internal/bootstrap/README.md)
-- [Technical platform](../../backend/go/internal/platform/README.md)
-- [Shared primitives](../../backend/go/internal/shared/README.md)
-- [Business domains](../../backend/go/internal/domains/README.md)
-- [Migrations](../../backend/go/migrations/README.md)
-- [Test suites](../../backend/go/tests/README.md)
-- [Contracts](../../contracts/README.md)
-- [Infrastructure](../../infrastructure/README.md)
-- [Future AI](../../intelligence/README.md)
-- [Future specialist processing](../../processing/README.md)
+The monorepo builds one API. See [ADR 0012](decisions/0012-modular-monolith.md) for ownership and deployment decisions.
 
-## Dependency direction
-```mermaid
-flowchart TD
-  CMD[cmd/api and cmd/worker] --> B[bootstrap]
-  B --> A[domain adapters]
-  B --> P[platform adapters]
-  A --> U[application use cases and ports]
-  U --> D[domain rules]
-  A --> P
-  U --> S[small shared primitives]
-  D --> S
+```text
+backend/go/
+  cmd/api/                            process entry point
+  internal/
+    app/                              startup, wiring, healthcheck, shutdown
+    modules/identity/
+      internal/domain/                user model and invariant tests
+      migrations/                     identity changes from version 0012
+    platform/
+      config/ database/ logging/ validation/
+      httpserver/response/            transport and JSON contracts
+    shared/audit/                     optional record metadata
+    shared/apperror/                  stable errors
+    shared/identifier/                UUIDs and public IDs
+  migrations/control/                 bootstrap and immutable history
+  migrations/tenant/                  bootstrap and isolation fixture
+  tests/architecture/                 import rules
+contracts/openapi/                     health contract
+infrastructure/postgres/               provisioning, migration runner and checks
 ```
 
-Domain code never imports HTTP, pgx, Kafka or provider SDKs. Application declares needed interfaces; concrete adapters implement them. Bootstrap wires dependencies explicitly. A context may consume another context's deliberately exported contract, not its private tables or internal implementation. A folder is not a microservice.
+Go restricts imports of the [user model](../../backend/go/internal/modules/identity/internal/domain/user.go) to identity. Create module entry points and contracts when a use case needs them. Wire concrete dependencies through constructors. Interfaces belong to consumers. Keep public inputs and outputs independent of internal models. Pass request contexts through use cases and adapters.
 
-## Reserved domain locations
-- [Universal Identity](../../backend/go/internal/domains/identity/README.md) — proposed boundary, not module approval.
-- [Tenancy](../../backend/go/internal/domains/tenancy/README.md) — proposed boundary, not module approval.
-- [Organizations](../../backend/go/internal/domains/organization/README.md) — proposed boundary, not module approval.
-- [Membership](../../backend/go/internal/domains/membership/README.md) — proposed boundary, not module approval.
-- [Authorization](../../backend/go/internal/domains/authorization/README.md) — proposed boundary, not module approval.
-- [Audit](../../backend/go/internal/domains/audit/README.md) — proposed boundary, not module approval.
-- [Privacy and consent](../../backend/go/internal/domains/privacy/README.md) — proposed boundary, not module approval.
-- [Platform governance](../../backend/go/internal/domains/governance/README.md) — proposed boundary, not module approval.
-- [Professional directory](../../backend/go/internal/domains/professional/README.md) — proposed boundary, not module approval.
-- [Patient](../../backend/go/internal/domains/patient/README.md) — proposed boundary, not module approval.
-- [Service catalog](../../backend/go/internal/domains/catalog/README.md) — proposed boundary, not module approval.
-- [Scheduling](../../backend/go/internal/domains/scheduling/README.md) — proposed boundary, not module approval.
-- [Clinical records](../../backend/go/internal/domains/clinical/README.md) — proposed boundary, not module approval.
-- [Medication](../../backend/go/internal/domains/medication/README.md) — proposed boundary, not module approval.
-- [Diagnostics](../../backend/go/internal/domains/diagnostics/README.md) — proposed boundary, not module approval.
-- [Referrals](../../backend/go/internal/domains/referrals/README.md) — proposed boundary, not module approval.
-- [Communication](../../backend/go/internal/domains/communication/README.md) — proposed boundary, not module approval.
-- [Billing](../../backend/go/internal/domains/billing/README.md) — proposed boundary, not module approval.
-- [Payments](../../backend/go/internal/domains/payments/README.md) — proposed boundary, not module approval.
-- [Subscriptions](../../backend/go/internal/domains/subscriptions/README.md) — proposed boundary, not module approval.
-- [Workflow automation](../../backend/go/internal/domains/automation/README.md) — proposed boundary, not module approval.
-- [Integrations](../../backend/go/internal/domains/integration/README.md) — proposed boundary, not module approval.
-- [Pharmacy operations](../../backend/go/internal/domains/pharmacy/README.md) — proposed boundary, not module approval.
-- [Care delivery operations](../../backend/go/internal/domains/care/README.md) — proposed boundary, not module approval.
-- [Insurance](../../backend/go/internal/domains/insurance/README.md) — proposed boundary, not module approval.
-- [Enterprise operations](../../backend/go/internal/domains/enterprise/README.md) — proposed boundary, not module approval.
-- [Shared business operations](../../backend/go/internal/domains/operations/README.md) — proposed boundary, not module approval.
-- [Files](../../backend/go/internal/domains/files/README.md) — proposed boundary, not module approval.
-- [Reporting and analytics](../../backend/go/internal/domains/reporting/README.md) — proposed boundary, not module approval.
-- [Studio](../../backend/go/internal/domains/studio/README.md) — proposed boundary, not module approval.
-- [Marketplace](../../backend/go/internal/domains/marketplace/README.md) — proposed boundary, not module approval.
-- [Developer platform](../../backend/go/internal/domains/developer/README.md) — proposed boundary, not module approval.
-- [AI orchestration and governance](../../backend/go/internal/domains/ai/README.md) — proposed boundary, not module approval.
+Domain code owns invariants. Application code owns authorization, use cases and transactions. Keep Chi in HTTP adapters and pgx in storage adapters or pool setup. Keep shared packages independent of modules. Architecture tests inspect direct production imports. Review contracts, SQL access and transitive dependencies separately.
 
-Each domain reserves domain/, application/ and adapters/. Create concrete adapter subpackages only for approved use cases. Identity includes an example of more detailed adapter directories; no actual identity implementation is present. Domain groupings can accommodate several logical modules, and do not replace the private dependency register.
+## Record audit fields
 
-## Current-to-target transition
-| Current source | Target responsibility | Condition |
-|---|---|---|
-| cmd/api/main.go | bootstrap + config + HTTP lifecycle | Preserve health/readiness and startup behavior |
-| cmd/worker/main.go | bootstrap + platform/worker | Preserve shutdown and delivery semantics |
-| platform/database/pool.go | config + database pools/transactions | Verify credentials and privileges |
-| platform/httpserver/router.go | router, handlers, middleware, response | Contract parity and negative tests |
-| platform/events/kafka.go | messaging/kafka | Broker integration and recovery |
-| platform/events/store.go | outbox/inbox plus synthetic probe handling | Duplicate, crash, replay and rollback evidence |
-| infrastructure/postgres/migrate.sh | existing runner, potential cmd/migrate adapter | ADR and migration history compatibility |
+Choose fields per model from [shared/audit](../../backend/go/internal/shared/audit/audit.go). Embed `audit.Created` for creation time alone or `audit.Timestamps` for creation and last update. Identity users use only timestamps. Use `audit.Actors` for both actor IDs or declare a single optional ID directly. Actor IDs come from trusted application context.
 
-No existing code moves in this documentation-only increment. This prevents import/Docker/CI breakage while the existing failed integration run is investigated. Existing package paths remain the source of truth until a reviewed refactor lands.
+For independent actions use named fields such as `Deleted *audit.Change` and `StatusChanged *audit.Change`. A nil field means no recorded action. A recorded action with nil By has no attributed user. Derive deletion from the presence of Deleted. Account closure remains an identity decision.
 
-## Engineering rules
-- Use net/http with Chi v5 in transport. Zerolog, Koanf v2, Validator v10 and explicit development-only Godotenv are approved for the upcoming configuration/logging refactor; pgx and franz-go remain the selected database and event adapters. Do not introduce unrelated frameworks or vendors by copying another repository.
-- Keep code local to its owner; avoid giant shared model/service/repository registries.
-- Go packages use short, lowercase names. README-only directories do not define packages. Do not create dummy Go code, empty interfaces or unused abstractions to fill them.
-- Write unit tests next to implementation; put cross-package integration, contract and adversarial tests under tests/. Use synthetic data.
-- No confidential documents, secrets or patient data in public GitHub. Full product scope and sequence remain private. No frontend scaffold in this change.
-- Feature work requires approved scope, contracts, data/security design and relevant gates. Build 00 remains open; no CORE-01 implementation authorized by directory creation.
-- Commit backend-dev, verify and promote via PR to staging; main only for approved live release.
+Pass one instant to the constructor. On later writes the owning use case supplies a UTC update time and persists changes atomically with the business fields. No automatic save hooks run. These fields describe current state and cannot reconstruct a full audit history.
 
-## Identity provider
-Keycloak is approved by ADR 0008. Development infrastructure is in [infrastructure/keycloak](../../infrastructure/keycloak/README.md). The Go adapter remains reserved until CORE-01 is approved. Keycloak does not own healthcare authorization.
+## Migration from the previous layout
+
+Paths below are relative to `backend/go`.
+
+| Previous | Current |
+| --- | --- |
+| `cmd/api/main.go` | Entry point retained, startup and shutdown moved to `internal/app/app.go` |
+| `internal/domains/identity/domain/model.go` and test | `internal/modules/identity/internal/domain/user.go` and test |
+| `internal/platform/observability/logging/logger.go` and test | `internal/platform/logging/logger.go` and test |
+| `internal/platform/config` and `validation` | Same paths, typed environment reads and explicit validator construction |
+| `migrations/control/0011_users.up.sql` | Unchanged, followed by `internal/modules/identity/migrations/0012_identity_schema.up.sql` |
+
+The runner applies historical control migrations followed by identity migrations using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts both directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
+
+## Verification for Go changes
+
+Run `make check`, `make lint` and `make db-verify` at the root. Run `go mod verify`, `go build ./...` and `go test ./...` from the Go module. Verify live health responses with and without database connectivity. Exercise fresh installation, populated upgrade, replay, permissions and rollback. Report unexecuted checks.

@@ -9,26 +9,32 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var secretPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
+var (
+	ErrUnsupportedLocalConfig = errors.New("unsupported local database configuration")
+	ErrCredentialUnavailable  = errors.New("database credential unavailable or invalid")
+	ErrInvalidPoolConfig      = errors.New("invalid database configuration")
+	ErrPoolInitialization     = errors.New("database pool initialization failed")
+)
+
 // OpenLocal is deliberately development-only. Production requires TLS and reviewed configuration.
-func OpenLocal(ctx context.Context, plane string) (*pgxpool.Pool, error) {
-	if os.Getenv("HEALTHOS_CONTAINER") != "1" || (plane != "control" && plane != "tenant") {
-		return nil, errors.New("unsupported local database configuration")
+func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool, error) {
+	if !container || (plane != "control" && plane != "tenant") {
+		return nil, ErrUnsupportedLocalConfig
 	}
 	role := plane + "_app"
 	secret, err := os.ReadFile("/run/secrets/" + role)
 	if err != nil || !secretPattern.MatchString(strings.TrimSpace(string(secret))) {
-		return nil, errors.New("database credential unavailable or invalid")
+		return nil, ErrCredentialUnavailable
 	}
 	u := url.URL{Scheme: "postgres", Host: "postgres:5432", Path: "/healthos_" + plane, User: url.UserPassword(role, strings.TrimSpace(string(secret))), RawQuery: "sslmode=disable"}
 	cfg, err := pgxpool.ParseConfig(u.String())
 	if err != nil {
-		return nil, errors.New("invalid database configuration")
+		return nil, ErrInvalidPoolConfig
 	}
 	cfg.MaxConns = 8
 	cfg.MinConns = 0
@@ -39,33 +45,16 @@ func OpenLocal(ctx context.Context, plane string) (*pgxpool.Pool, error) {
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "10000"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, errors.New("database pool initialization failed")
+		return nil, ErrPoolInitialization
 	}
 	return pool, nil
 }
 
-func Check(ctx context.Context, pools ...*pgxpool.Pool) error {
-	for _, p := range pools {
-		if p == nil || p.Ping(ctx) != nil {
+func Check(ctx context.Context, control, tenant *pgxpool.Pool) error {
+	for _, p := range []*pgxpool.Pool{control, tenant} {
+		if p == nil || ctx.Err() != nil || p.Ping(ctx) != nil {
 			return errors.New("database unavailable")
 		}
 	}
 	return nil
-}
-
-// InTx rolls back on callback failure or panic, and uses a bounded cleanup context.
-func InTx(ctx context.Context, p *pgxpool.Pool, fn func(pgx.Tx) error) error {
-	tx, err := p.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = tx.Rollback(cleanup)
-	}()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }
