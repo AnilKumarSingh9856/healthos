@@ -77,3 +77,5 @@ HEALTHOS_UID=$(id -u) HEALTHOS_GID=$(id -g) docker compose run --rm --no-deps \
 ```
 
 On a Core i5-1240P, linux/amd64, Go 1.27.5, the 256 MiB development container measured 114.33, 108.72 and 112.19 ms per hash with about 64 MiB allocated per operation. These are serial run averages. They do not establish peak resident memory or production capacity.
+
+Auth requests share a seven-second operation deadline including body reads and pool acquisition. The two hashing slots are released synchronously after Argon2id returns, including when a request is canceled. Malformed credentials use the same dummy profile as missing records. Audit events contain only the action, outcome and server request ID. The migration runner validates unique four-digit versions and sorts across all directories for each plane before applying that plane.

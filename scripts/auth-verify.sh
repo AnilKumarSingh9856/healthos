@@ -8,7 +8,10 @@ export HEALTHOS_UID=$(id -u) HEALTHOS_GID=$(id -g)
 unset COMPOSE_FILE
 cd "$fixture"
 cp -r "$root"/{scripts,infrastructure,Makefile,compose.yaml} .
-ln -s "$root/backend" backend
+mkdir -p backend/go
+cp -r "$root"/backend/go/{cmd,internal,tests,migrations,go.mod,go.sum,Dockerfile,.dockerignore} backend/go/
+identity=backend/go/internal/modules/identity/migrations
+auth=backend/go/internal/modules/auth/migrations
 sed -i 's/127.0.0.1:18080:8080/127.0.0.1::8080/' compose.yaml
 cleanup() {
   docker compose down -v --remove-orphans
@@ -31,6 +34,19 @@ SQL
 esac
 make db-verify
 make db-verify
+# Fixture migrations in the temporary project only. The earlier version
+# must run first even though its directory sorts after Identity in the runner.
+echo 'SELECT 1;' > "$identity/0013_duplicate.up.sql"
+if docker compose run --rm -T db-migrate --verify >duplicate.log 2>&1; then
+  echo "Duplicate version accepted" >&2
+  exit 1
+fi
+grep -q 'Duplicate migration version control/0013' duplicate.log
+mv "$identity/0013_duplicate.up.sql" duplicate.sql
+echo 'CREATE TABLE auth.order_probe(id integer);' > "$auth/8999_order.up.sql"
+echo 'DROP TABLE auth.order_probe;' > "$identity/9000_order.up.sql"
+docker compose run --rm -T db-migrate
+
 if [[ ${1:-fresh} == populated ]]; then
   docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
 SELECT 1 / (count(*)=1)::int FROM identity.users WHERE id='10000000-0000-4000-8000-000000000001' AND public_id='usr-0000000000000001';
@@ -40,5 +56,6 @@ docker compose up --build -d --wait api
 port=$(docker compose port api 8080)
 python3 "$root/scripts/verify-health.py" --port "${port##*:}" --readiness 200
 python3 "$root/scripts/verify-auth.py"
+port=$(docker compose port api 8080)
 docker compose stop postgres
 python3 "$root/scripts/verify-health.py" --port "${port##*:}" --readiness 503

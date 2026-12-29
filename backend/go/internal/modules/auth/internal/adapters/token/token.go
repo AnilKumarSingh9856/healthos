@@ -1,6 +1,7 @@
 package token
 
 import (
+	"bytes"
 	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity"
@@ -27,7 +28,7 @@ func New(active string, keys map[string][]byte) (*Signer, error) {
 		return nil, apperror.ErrInternal
 	}
 	for id, key := range keys {
-		if id == "" || len(key) != 32 {
+		if id == "" || len(key) != 32 || (id != active && bytes.Equal(key, keys[active])) {
 			return nil, apperror.ErrInternal
 		}
 	}

@@ -1,10 +1,19 @@
 package transport
 
 import (
-	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
+	"github.com/google/uuid"
 )
 
 func TestDuplicateAuthorization(t *testing.T) {
@@ -12,10 +21,14 @@ func TestDuplicateAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Handler{Signer: signer}
+	h := Handler{Signer: signer, Logger: slog.Default()}
+	raw, err := signer.Issue(uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
 	req := httptest.NewRequest("GET", "/api/v1/me", nil)
-	req.Header.Add("Authorization", "Bearer one")
-	req.Header.Add("Authorization", "Bearer two")
+	req.Header.Add("Authorization", "Bearer "+raw)
+	req.Header.Add("Authorization", "Bearer "+raw)
 	w := httptest.NewRecorder()
 	h.authenticate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("unauthorized request passed") })).ServeHTTP(w, req)
 	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != "Bearer" {
@@ -33,4 +46,62 @@ func TestIPLimit(t *testing.T) {
 	if l.allow("ip:1", 30) || !l.allow("ip:2", 30) {
 		t.Fatal("IP isolation")
 	}
+}
+
+func TestAdmission(t *testing.T) {
+	l := limits{clients: make(map[string]entry)}
+	var wg sync.WaitGroup
+	admitted := make(chan bool, 100)
+	for range 100 {
+		wg.Go(func() {
+			if l.allow("same", 10) {
+				admitted <- true
+			}
+		})
+	}
+	wg.Wait()
+	if len(admitted) != 10 {
+		t.Fatal(len(admitted))
+	}
+	for i := range 4095 {
+		l.clients[string(rune(i))] = entry{last: time.Now().Add(-6 * time.Minute)}
+	}
+	if l.allow("new", 1) {
+		t.Fatal("capacity exceeded")
+	}
+	l.sweep = time.Time{}
+	if !l.allow("new", 1) || len(l.clients) != 2 {
+		t.Fatal("cleanup")
+	}
+}
+
+func TestStrictInput(t *testing.T) {
+	h := Handler{Validate: validation.New(), limits: limits{clients: make(map[string]entry)}}
+	for _, body := range []string{
+		`{"email":"a@example.test","email":"b@example.test","password":"synthetic"}`,
+		`{"Email":"a@example.test","password":"synthetic"}`,
+		`{"email":"a@example.test","password":"synthetic","extra":true}`,
+		`{"email":"a@example.test","password":"synthetic"}{}`,
+		`{"email":"a@example.test","password":"` + strings.Repeat("é", 513) + `"}`,
+	} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if _, err := h.read(httptest.NewRecorder(), req); err == nil {
+			t.Fatal("accepted malformed input")
+		}
+	}
+}
+
+func TestDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	deadline(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		end, ok := r.Context().Deadline()
+		if !ok || time.Until(end) > 7*time.Second {
+			t.Fatal("missing operation budget")
+		}
+		cancel()
+		if !errors.Is(r.Context().Err(), context.Canceled) {
+			t.Fatal("lost cancellation")
+		}
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/", nil))
 }

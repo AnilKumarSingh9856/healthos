@@ -1,9 +1,8 @@
 package transport
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,8 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/password"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
@@ -34,9 +33,9 @@ type Handler struct {
 
 func (h *Handler) Routes(r chi.Router) {
 	h.limits.clients = make(map[string]entry)
-	r.Post("/api/v1/auth/register", h.credentials(true))
-	r.Post("/api/v1/auth/login", h.credentials(false))
-	r.With(h.authenticate).Get("/api/v1/me", h.me)
+	r.With(deadline).Post("/api/v1/auth/register", h.credentials(true))
+	r.With(deadline).Post("/api/v1/auth/login", h.credentials(false))
+	r.With(deadline, h.authenticate).Get("/api/v1/me", h.me)
 }
 
 type request struct {
@@ -59,12 +58,10 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) (request, error) 
 	if errors.As(err, &large) {
 		return in, apperror.ErrPayloadTooLarge
 	}
-	if err != nil || !utf8.Valid(raw) {
-		return in, apperror.ErrInvalidRequest
+	if r.Context().Err() != nil {
+		return in, r.Context().Err()
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF {
+	if err != nil || json.Unmarshal(raw, &in, json.RejectUnknownMembers(true)) != nil || len(in.Password) > password.MaxBytes {
 		return in, apperror.ErrInvalidRequest
 	}
 	in.Email = strings.TrimSpace(in.Email)
@@ -80,13 +77,11 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) (request, error) 
 func (h *Handler) credentials(register bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		in, err := h.read(w, r)
-		defer func() {
-			outcome := "processed"
-			if err != nil {
-				outcome = "denied"
-			}
-			h.Logger.InfoContext(r.Context(), "auth request", "request_id", httpserver.RequestID(r.Context()), "registration", register, "outcome", outcome)
-		}()
+		event := "auth.login"
+		if register {
+			event = "auth.register"
+		}
+		defer func() { h.audit(r, event, err) }()
 		if err != nil {
 			_ = response.WriteError(w, r, err)
 			return
@@ -121,6 +116,7 @@ func (h *Handler) authenticate(next http.Handler) http.Handler {
 		}
 		id, err := h.Signer.Verify(raw)
 		if err != nil {
+			h.audit(r, "auth.bearer", err)
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			_ = response.WriteError(w, r, err)
 			return
@@ -132,6 +128,7 @@ func (h *Handler) authenticate(next http.Handler) http.Handler {
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	id, _ := r.Context().Value(subjectKey{}).(uuid.UUID)
 	public, email, err := h.Service.Me(r.Context(), id)
+	h.audit(r, "auth.me", err)
 	if err != nil {
 		if errors.Is(err, apperror.ErrUnauthenticated) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -140,4 +137,37 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = response.WriteSuccess(w, r, 200, "Account retrieved successfully.", map[string]string{"public_id": public, "email": email, "status": "active"})
+}
+
+func deadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+		defer cancel()
+		until, _ := ctx.Deadline()
+		_ = http.NewResponseController(w).SetReadDeadline(until)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (h *Handler) audit(r *http.Request, event string, err error) {
+	outcome := "success"
+	switch {
+	case errors.Is(err, password.ErrIntegrity):
+		outcome = "credential_integrity"
+	case errors.Is(err, context.Canceled):
+		outcome = "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		outcome = "timeout"
+	case errors.Is(err, apperror.ErrRateLimited):
+		outcome = "rate_limited"
+	case errors.Is(err, apperror.ErrDependencyUnavailable):
+		outcome = "dependency_failure"
+	case errors.Is(err, apperror.ErrUnauthenticated):
+		outcome = "denied"
+	case errors.Is(err, apperror.ErrInvalidRequest), errors.Is(err, apperror.ErrPayloadTooLarge):
+		outcome = "invalid_request"
+	case err != nil:
+		outcome = "failure"
+	}
+	h.Logger.InfoContext(r.Context(), event, "request_id", httpserver.RequestID(r.Context()), "outcome", outcome)
 }

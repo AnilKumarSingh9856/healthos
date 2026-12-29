@@ -1,5 +1,6 @@
 openapi: 3.0.3
 info:
+  description: JSON bodies are limited to 4096 bytes. Property names are case-sensitive and unique. Password limits apply to decoded UTF-8 bytes.
   title: HealthOS development authentication
   version: 1.0.0
 paths:
@@ -16,7 +17,7 @@ paths:
               required: [email, password]
               properties:
                 email: {type: string, format: email, maxLength: 254, description: ASCII after trimming. Case insensitive.}
-                password: {type: string, minLength: 15, maxLength: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
+                password: {type: string, minLength: 15, maxLength: 1024, x-maxBytes: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
       responses:
         '200':
           description: Registration processed
@@ -61,7 +62,7 @@ paths:
               required: [email, password]
               properties:
                 email: {type: string, format: email, maxLength: 254, description: ASCII after trimming. Case insensitive.}
-                password: {type: string, minLength: 1, maxLength: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
+                password: {type: string, minLength: 1, maxLength: 1024, x-maxBytes: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
       responses:
         '200':
           description: Short-lived access token

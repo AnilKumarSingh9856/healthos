@@ -69,3 +69,22 @@ assert_denied auth_app healthos_control 'UPDATE auth.credentials SET password_ha
 assert_denied auth_app healthos_control 'BEGIN; DELETE FROM auth.credentials; ROLLBACK'
 assert_denied auth_app healthos_control 'BEGIN; CREATE TABLE auth.probe(id integer); ROLLBACK'
 db_psql auth_app healthos_control auth_app -c 'SELECT user_id,email_normalized,password_hash FROM auth.credentials LIMIT 0'
+assert_denied auth_app postgres 'SELECT 1'
+assert_denied auth_app healthos_control 'SELECT status FROM identity.users'
+assert_denied auth_app healthos_control 'SELECT * FROM healthos.users'
+assert_denied auth_app healthos_control 'BEGIN; DELETE FROM identity.users; ROLLBACK'
+assert_denied auth_app healthos_control "BEGIN; UPDATE identity.users SET status='active'; ROLLBACK"
+assert_denied auth_app healthos_control 'BEGIN; INSERT INTO identity.users(created_at) VALUES(now()); ROLLBACK'
+assert_denied control_app healthos_control 'SELECT email_normalized FROM auth.credentials'
+assert_denied control_app healthos_control 'BEGIN; INSERT INTO auth.credentials DEFAULT VALUES; ROLLBACK'
+db_psql auth_app healthos_control auth_app <<'SQL'
+DO $$
+BEGIN
+ IF EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND
+   (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit))
+   OR has_database_privilege(current_user,current_database(),'TEMP')
+   OR has_schema_privilege(current_user,'identity','CREATE')
+   OR has_any_column_privilege(current_user,'identity.users','UPDATE,SELECT')
+ THEN RAISE EXCEPTION 'unexpected Auth role privileges'; END IF;
+END $$;
+SQL

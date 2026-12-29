@@ -83,3 +83,11 @@ func TestClaimsAndRotation(t *testing.T) {
 		t.Fatal("expired token")
 	}
 }
+
+func TestDuplicateMaterial(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	if _, err := New("new", map[string][]byte{"new": key, "old": key}); err == nil {
+		t.Fatal("same signing key")
+	}
+}

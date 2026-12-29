@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"strings"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
@@ -66,23 +67,36 @@ func (h *Hasher) Verify(ctx context.Context, p, stored string) error {
 		return err
 	}
 	defer func() { <-h.slots }()
-	missing := stored == ""
-	if missing {
-		stored = h.dummy
+	salt, digest, valid := parse(stored)
+	if !valid {
+		salt, digest, _ = parse(h.dummy)
 	}
+	match := subtle.ConstantTimeCompare(derive(p, salt), digest)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !valid && stored != "" {
+		return apperror.Wrap(ErrIntegrity, apperror.CodeUnauthenticated)
+	}
+	if !valid || match != 1 {
+		return apperror.ErrUnauthenticated
+	}
+	return nil
+}
+
+var ErrIntegrity = errors.New("credential integrity failure")
+
+func parse(stored string) ([]byte, []byte, bool) {
 	tail, ok := strings.CutPrefix(stored, profile)
 	salt, hash, sep := strings.Cut(tail, "$")
 	if !ok || !sep || len(salt) != 22 || len(hash) != 43 {
-		return apperror.ErrUnauthenticated
+		return nil, nil, false
 	}
 	b := base64.RawStdEncoding.Strict()
 	s, e1 := b.DecodeString(salt)
 	d, e2 := b.DecodeString(hash)
 	if e1 != nil || e2 != nil || len(s) != 16 || len(d) != 32 {
-		return apperror.ErrUnauthenticated
+		return nil, nil, false
 	}
-	if subtle.ConstantTimeCompare(derive(p, s), d) != 1 || missing {
-		return apperror.ErrUnauthenticated
-	}
-	return ctx.Err()
+	return s, d, true
 }
