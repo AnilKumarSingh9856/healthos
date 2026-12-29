@@ -61,3 +61,11 @@ BEGIN
 END $$;
 ROLLBACK;
 SQL
+assert_denied auth_app healthos_tenant 'SELECT 1'
+assert_denied control_app healthos_control 'SELECT password_hash FROM auth.credentials'
+assert_denied auth_app healthos_control 'SELECT id FROM identity.users'
+assert_denied auth_app healthos_control 'UPDATE identity.users SET status = status'
+assert_denied auth_app healthos_control 'UPDATE auth.credentials SET password_hash = password_hash'
+assert_denied auth_app healthos_control 'BEGIN; DELETE FROM auth.credentials; ROLLBACK'
+assert_denied auth_app healthos_control 'BEGIN; CREATE TABLE auth.probe(id integer); ROLLBACK'
+db_psql auth_app healthos_control auth_app -c 'SELECT user_id,email_normalized,password_hash FROM auth.credentials LIMIT 0'

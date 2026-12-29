@@ -84,3 +84,13 @@ for name in "${names[@]}"; do
   chmod 600 "$f"
 done
 echo "Local database secret files ready (values not displayed)."
+# New local-only secrets are independent of the original database set.
+for name in auth_app jwt_key; do
+  f=".secrets/$name"
+  [[ ! -L "$f" ]] || exit 1
+  if [[ ! -e "$f" ]]; then
+    (set -o noclobber; openssl rand -hex 32 > "$f")
+  fi
+  [[ -f "$f" && $(cat "$f") =~ ^[0-9a-f]{64}$ ]] || exit 1
+  chmod 600 "$f"
+done

@@ -14,7 +14,7 @@ for plane in control tenant; do
   fi
   files=(/migrations/"$plane"/*.up.sql)
   if [[ "$plane" == control ]]; then
-    files+=(/modules/identity/*.up.sql)
+    files+=(/modules/identity/*.up.sql /modules/auth/*.up.sql)
   fi
   for file in "${files[@]}"; do
     [[ -f "$file" ]] || { echo "Missing migrations for $plane" >&2; exit 1; }

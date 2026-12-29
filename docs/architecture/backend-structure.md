@@ -10,8 +10,14 @@ backend/go/
   internal/
     app/                              startup, wiring, healthcheck, shutdown
     modules/identity/
+      identity.go                     account creation and eligibility contract
       internal/domain/                user model and invariant tests
+      internal/adapters/postgres/     account persistence
       migrations/                     identity changes from version 0012
+    modules/auth/
+      internal/application/           registration, login and current account
+      internal/adapters/              HTTP, PostgreSQL, Argon2id and JWT
+      migrations/                     control schema from version 0013
     platform/
       config/ database/ logging/ validation/
       httpserver/response/            transport and JSON contracts
@@ -21,7 +27,7 @@ backend/go/
   migrations/control/                 bootstrap and immutable history
   migrations/tenant/                  bootstrap and isolation fixture
   tests/architecture/                 import rules
-contracts/openapi/                     health contract
+contracts/openapi/                     health and local authentication contracts
 infrastructure/postgres/               provisioning, migration runner and checks
 ```
 
@@ -49,8 +55,25 @@ Paths below are relative to `backend/go`.
 | `internal/platform/config` and `validation` | Same paths, typed environment reads and explicit validator construction |
 | `migrations/control/0011_users.up.sql` | Unchanged, followed by `internal/modules/identity/migrations/0012_identity_schema.up.sql` |
 
-The runner applies historical control migrations followed by identity migrations using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts both directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
+The runner applies historical control migrations followed by Identity and Auth migrations using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts all three directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
 
 ## Verification for Go changes
 
 Run `make check`, `make lint` and `make db-verify` at the root. Run `go mod verify`, `go build ./...` and `go test ./...` from the Go module. Verify live health responses with and without database connectivity. Exercise fresh installation, populated upgrade, replay, permissions and rollback. Report unexecuted checks.
+
+
+## Authentication verification
+
+Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with a synthetic UUIDv4 user. Both fixtures check migration replay, grants, concurrent registration, denial after status changes, rollback on credential permission loss, response schemas and health with PostgreSQL stopped.
+
+For a local hash benchmark after building the development image and preparing its secrets, compile the test binary for the same Linux architecture and mount it into the API service. Run from the repository root on Linux.
+
+```sh
+bench=$(mktemp -d)
+(cd backend/go && CGO_ENABLED=0 go test -c -o "$bench/password.test" ./internal/modules/auth/internal/adapters/password)
+HEALTHOS_UID=$(id -u) HEALTHOS_GID=$(id -g) docker compose run --rm --no-deps \
+  --entrypoint /password.test -v "$bench/password.test:/password.test:ro" api \
+  -test.bench=. -test.benchtime=10x -test.count=3
+```
+
+On a Core i5-1240P, linux/amd64, Go 1.27.5, the 256 MiB development container measured 114.33, 108.72 and 112.19 ms per hash with about 64 MiB allocated per operation. These are serial run averages. They do not establish peak resident memory or production capacity.

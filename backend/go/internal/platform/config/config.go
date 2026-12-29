@@ -10,6 +10,7 @@ import (
 )
 
 type Config struct {
+	JWT         JWT
 	Environment string `validate:"required,oneof=development test production"`
 	Container   bool
 	HTTP        HTTPConfig `validate:"required"`
@@ -58,6 +59,7 @@ func load(dotenvPath string) (Config, error) {
 		return fallback
 	}
 	var cfg Config
+	cfg.JWT = JWT{Active: get("HEALTHOS_JWT_KID", "dev1"), Previous: get("HEALTHOS_JWT_PREVIOUS_KID", "")}
 	cfg.Environment = get("HEALTHOS_ENVIRONMENT", "development")
 	cfg.Log.Level = get("HEALTHOS_LOG_LEVEL", "info")
 	cfg.HTTP.Address = get("HEALTHOS_HTTP_ADDRESS", "")

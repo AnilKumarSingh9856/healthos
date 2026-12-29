@@ -1,0 +1,121 @@
+openapi: 3.0.3
+info:
+  title: HealthOS development authentication
+  version: 1.0.0
+paths:
+  /api/v1/auth/register:
+    post:
+      description: Synthetic accounts only. Minimum 15 password characters. Existing emails produce the same response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: {type: string, format: email, maxLength: 254, description: ASCII after trimming. Case insensitive.}
+                password: {type: string, minLength: 15, maxLength: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
+      responses:
+        '200':
+          description: Registration processed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: &yes {type: boolean, enum: [true]}
+                  message: &message {type: string, minLength: 1}
+                  data: {type: object, nullable: true, enum: [null]}
+        '400': &error
+          description: Safe application error
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, error_code]
+                properties:
+                  success: {type: boolean, enum: [false]}
+                  message: *message
+                  error_code:
+                    type: string
+                    enum: [invalid_request, unauthenticated, payload_too_large, rate_limited, dependency_unavailable, request_timeout, internal_error]
+        '413': *error
+        '429': *error
+        '500': *error
+        '503': *error
+        '504': *error
+  /api/v1/auth/login:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: {type: string, format: email, maxLength: 254, description: ASCII after trimming. Case insensitive.}
+                password: {type: string, minLength: 1, maxLength: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
+      responses:
+        '200':
+          description: Short-lived access token
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: *yes
+                  message: *message
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [access_token, token_type, expires_in]
+                    properties:
+                      access_token: {type: string, minLength: 1}
+                      token_type: {type: string, enum: [Bearer]}
+                      expires_in: {type: integer, enum: [900]}
+        '400': *error
+        '401': *error
+        '413': *error
+        '429': *error
+        '500': *error
+        '503': *error
+        '504': *error
+  /api/v1/me:
+    get:
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Currently active account
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: *yes
+                  message: *message
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [public_id, email, status]
+                    properties:
+                      public_id: {type: string, pattern: '^usr-[0123456789abcdefghjkmnpqrstvwxyz]{16}$'}
+                      email: {type: string, format: email}
+                      status: {type: string, enum: [active]}
+        '401': *error
+        '500': *error
+        '503': *error
+        '504': *error
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}

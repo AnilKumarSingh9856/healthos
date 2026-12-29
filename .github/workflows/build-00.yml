@@ -44,6 +44,11 @@ jobs:
           make dev
           make db-check-existing
           PATH="$RUNNER_TEMP/health-contract/bin:$PATH" make health-verify
+      - name: Verify local authentication on fresh and populated schemas
+        run: |
+          export PATH="$RUNNER_TEMP/health-contract/bin:$PATH"
+          bash scripts/auth-verify.sh fresh
+          bash scripts/auth-verify.sh populated
       - name: Dependency lock gate
         if: always()
         working-directory: backend/go

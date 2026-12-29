@@ -1,4 +1,5 @@
 \set ON_ERROR_STOP on
+\getenv auth_app_password AUTH_APP_PASSWORD
 \getenv control_migrator_password CONTROL_MIGRATOR_PASSWORD
 \getenv control_app_password CONTROL_APP_PASSWORD
 \getenv tenant_migrator_password TENANT_MIGRATOR_PASSWORD
@@ -6,11 +7,12 @@
 -- Single provisioning session; prevents concurrent bootstrap races.
 SELECT pg_advisory_lock(728001);
 SELECT format('CREATE ROLE %I LOGIN', name)
-FROM (VALUES ('control_migrator'), ('control_app'), ('tenant_migrator'), ('tenant_app')) AS roles(name)
+FROM (VALUES ('auth_app'), ('control_migrator'), ('control_app'), ('tenant_migrator'), ('tenant_app')) AS roles(name)
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = roles.name)
 \gexec
 ALTER ROLE control_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'control_migrator_password';
 ALTER ROLE control_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'control_app_password';
+ALTER ROLE auth_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'auth_app_password';
 ALTER ROLE tenant_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'tenant_migrator_password';
 ALTER ROLE tenant_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'tenant_app_password';
 
@@ -35,6 +37,8 @@ REVOKE ALL ON DATABASE healthos_control FROM tenant_migrator, tenant_app;
 REVOKE ALL ON DATABASE healthos_tenant FROM control_migrator, control_app;
 REVOKE ALL ON DATABASE healthos_control FROM control_app;
 REVOKE ALL ON DATABASE healthos_tenant FROM tenant_app;
+REVOKE ALL ON DATABASE healthos_tenant, healthos_control FROM auth_app;
+GRANT CONNECT ON DATABASE healthos_control TO auth_app;
 GRANT CONNECT ON DATABASE healthos_control TO control_app;
 GRANT CONNECT ON DATABASE healthos_tenant TO tenant_app;
 SELECT pg_advisory_unlock(728001);
