@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/mailbox"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/password"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/application"
@@ -33,77 +34,118 @@ type Handler struct {
 
 func (h *Handler) Routes(r chi.Router) {
 	h.limits.clients = make(map[string]entry)
-	r.With(deadline).Post("/api/v1/auth/register", h.credentials(true))
-	r.With(deadline).Post("/api/v1/auth/login", h.credentials(false))
+	r.With(deadline).Post("/api/v1/auth/register", h.register)
+	r.With(deadline).Post("/api/v1/auth/login", h.login)
+	r.With(deadline).Post("/api/v1/auth/verify-email", h.verify)
+	r.Get("/verify-email", verificationPage)
 	r.With(deadline, h.authenticate).Get("/api/v1/me", h.me)
 }
 
-type request struct {
+type registration struct {
+	Email string `json:"email" validate:"required,max=254,printascii,email"`
+}
+type loginRequest struct {
 	Email    string `json:"email" validate:"required,max=254,printascii,email"`
 	Password string `json:"password" validate:"required"`
 }
+type verification struct {
+	Token    string `json:"token" validate:"required"`
+	Password string `json:"password" validate:"required,min=15"`
+}
 
-func (h *Handler) read(w http.ResponseWriter, r *http.Request) (request, error) {
-	var in request
+func (h *Handler) read(w http.ResponseWriter, r *http.Request, in any) error {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || !h.limits.allow("ip:"+ip, 30) {
-		return in, apperror.ErrRateLimited
+		return apperror.ErrRateLimited
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		return in, apperror.ErrInvalidRequest
+	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		return apperror.ErrInvalidRequest
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	var large *http.MaxBytesError
 	if errors.As(err, &large) {
-		return in, apperror.ErrPayloadTooLarge
+		return apperror.ErrPayloadTooLarge
 	}
 	if r.Context().Err() != nil {
-		return in, r.Context().Err()
+		return r.Context().Err()
 	}
-	if err != nil || json.Unmarshal(raw, &in, json.RejectUnknownMembers(true)) != nil || len(in.Password) > password.MaxBytes {
-		return in, apperror.ErrInvalidRequest
+	if err != nil || json.Unmarshal(raw, in, json.RejectUnknownMembers(true)) != nil {
+		return apperror.ErrInvalidRequest
 	}
-	in.Email = strings.TrimSpace(in.Email)
-	if h.Validate.Struct(in) != nil || strings.Count(in.Email, "@") != 1 || strings.Contains(in.Email, " ") {
-		return in, apperror.ErrInvalidRequest
+	var email *string
+	var p string
+	switch v := in.(type) {
+	case *registration:
+		email = &v.Email
+	case *loginRequest:
+		email = &v.Email
+		p = v.Password
+	case *verification:
+		p = v.Password
 	}
-	if !h.limits.allow("email:"+application.Normalize(in.Email), 10) {
-		return in, apperror.ErrRateLimited
+	if email != nil {
+		*email = strings.TrimSpace(*email)
 	}
-	return in, nil
+	if h.Validate.Struct(in) != nil || len(p) > password.MaxBytes {
+		return apperror.ErrInvalidRequest
+	}
+	if email != nil {
+		if strings.Count(*email, "@") != 1 || strings.Contains(*email, " ") {
+			return apperror.ErrInvalidRequest
+		}
+		if !h.limits.allow(r.URL.Path+":"+application.Normalize(*email), 10) {
+			return apperror.ErrRateLimited
+		}
+	}
+	return nil
 }
 
-func (h *Handler) credentials(register bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		in, err := h.read(w, r)
-		event := "auth.login"
-		if register {
-			event = "auth.register"
-		}
-		defer func() { h.audit(r, event, err) }()
-		if err != nil {
-			_ = response.WriteError(w, r, err)
-			return
-		}
-		if register {
-			if err = h.Service.Register(r.Context(), in.Email, in.Password); err != nil {
-				_ = response.WriteError(w, r, err)
-				return
-			}
-			_ = response.WriteSuccess(w, r, 200, "Registration request processed.", nil)
-			return
-		}
-		raw, err := h.Service.Login(r.Context(), in.Email, in.Password)
-		if err != nil {
-			if errors.Is(err, apperror.ErrUnauthenticated) {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-			}
-			_ = response.WriteError(w, r, err)
-			return
-		}
-		_ = response.WriteSuccess(w, r, 200, "Login successful.", map[string]any{"access_token": raw, "token_type": "Bearer", "expires_in": int(token.Lifetime / time.Second)})
+func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
+	var in registration
+	err := h.read(w, r, &in)
+	if err == nil {
+		err = h.Service.Register(r.Context(), in.Email)
 	}
+	h.audit(r, "auth.register", err)
+	// Delivery failure is private. A later registration can retry after cooldown.
+	if err != nil && !errors.Is(err, mailbox.ErrDelivery) {
+		_ = response.WriteError(w, r, err)
+		return
+	}
+	_ = response.WriteSuccess(w, r, http.StatusAccepted, "If registration is available, verification instructions will be sent.", nil)
+}
+
+func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
+	var in verification
+	err := h.read(w, r, &in)
+	if err == nil {
+		err = h.Service.VerifyEmail(r.Context(), in.Token, in.Password)
+	}
+	h.audit(r, "auth.verify", err)
+	if err != nil {
+		_ = response.WriteError(w, r, err)
+		return
+	}
+	_ = response.WriteSuccess(w, r, http.StatusCreated, "Email verified and account activated.", nil)
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	var in loginRequest
+	var raw string
+	err := h.read(w, r, &in)
+	if err == nil {
+		raw, err = h.Service.Login(r.Context(), in.Email, in.Password)
+	}
+	h.audit(r, "auth.login", err)
+	if err != nil {
+		if errors.Is(err, apperror.ErrUnauthenticated) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+		}
+		_ = response.WriteError(w, r, err)
+		return
+	}
+	_ = response.WriteSuccess(w, r, 200, "Login successful.", map[string]any{"access_token": raw, "token_type": "Bearer", "expires_in": int(token.Lifetime / time.Second)})
 }
 
 type subjectKey struct{}
@@ -152,6 +194,10 @@ func deadline(next http.Handler) http.Handler {
 func (h *Handler) audit(r *http.Request, event string, err error) {
 	outcome := "success"
 	switch {
+	case errors.Is(err, mailbox.ErrDelivery):
+		outcome = "delivery_failure"
+	case errors.Is(err, apperror.ErrInvalidVerification):
+		outcome = "denied"
 	case errors.Is(err, password.ErrIntegrity):
 		outcome = "credential_integrity"
 	case errors.Is(err, context.Canceled):

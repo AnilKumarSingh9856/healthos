@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	transport "github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/http"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/mailbox"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/password"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/postgres"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
@@ -14,12 +15,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func New(logger *slog.Logger, pool *pgxpool.Pool, accounts identity.Accounts, v *validator.Validate, active string, keys map[string][]byte) (httpserver.RouteRegistrar, error) {
+type Policy = application.Policy
+
+func New(policy Policy, logger *slog.Logger, pool *pgxpool.Pool, accounts identity.Accounts, v *validator.Validate, active string, keys map[string][]byte) (httpserver.RouteRegistrar, error) {
 	signer, err := token.New(active, keys)
 	if err != nil {
 		return nil, err
 	}
-	svc := application.Service{Store: postgres.Store{Pool: pool}, Accounts: accounts, Passwords: password.New(), Tokens: signer}
+	svc := application.Service{Policy: policy, Delivery: mailbox.Local{Directory: "/mailbox"}, Store: postgres.Store{Pool: pool}, Accounts: accounts, Passwords: password.New(), Tokens: signer}
 	h := &transport.Handler{Logger: logger, Service: svc, Signer: signer, Validate: v}
 	return h.Routes, nil
 }

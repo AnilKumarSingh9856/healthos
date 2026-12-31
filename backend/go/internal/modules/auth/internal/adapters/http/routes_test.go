@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/password"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/google/uuid"
 )
 
@@ -86,7 +88,7 @@ func TestStrictInput(t *testing.T) {
 	} {
 		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		if _, err := h.read(httptest.NewRecorder(), req); err == nil {
+		if err := h.read(httptest.NewRecorder(), req, &loginRequest{}); err == nil {
 			t.Fatal("accepted malformed input")
 		}
 	}
@@ -104,4 +106,14 @@ func TestDeadline(t *testing.T) {
 			t.Fatal("lost cancellation")
 		}
 	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/", nil))
+}
+
+func TestCredentialIntegrityAudit(t *testing.T) {
+	var log strings.Builder
+	h := Handler{Logger: slog.New(slog.NewJSONHandler(&log, nil))}
+	r := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader("private input"))
+	h.audit(r, "auth.login", apperror.Wrap(password.ErrIntegrity, apperror.CodeUnauthenticated))
+	if !strings.Contains(log.String(), "credential_integrity") || strings.Contains(log.String(), "private input") {
+		t.Fatal("incorrect audit")
+	}
 }

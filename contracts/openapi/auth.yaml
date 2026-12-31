@@ -2,11 +2,11 @@ openapi: 3.0.3
 info:
   description: JSON bodies are limited to 4096 bytes. Property names are case-sensitive and unique. Password limits apply to decoded UTF-8 bytes.
   title: HealthOS development authentication
-  version: 1.0.0
+  version: 2.0.0
 paths:
   /api/v1/auth/register:
     post:
-      description: Synthetic accounts only. Minimum 15 password characters. Existing emails produce the same response.
+      description: Email only. Creates or resends a synthetic verification message when eligible. No account is created here.
       requestBody:
         required: true
         content:
@@ -14,13 +14,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [email, password]
+              required: [email]
               properties:
                 email: {type: string, format: email, maxLength: 254, description: ASCII after trimming. Case insensitive.}
-                password: {type: string, minLength: 15, maxLength: 1024, x-maxBytes: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
       responses:
-        '200':
-          description: Registration processed
+        '202':
+          description: Registration request accepted
           content:
             application/json:
               schema:
@@ -44,7 +43,49 @@ paths:
                   message: *message
                   error_code:
                     type: string
-                    enum: [invalid_request, unauthenticated, payload_too_large, rate_limited, dependency_unavailable, request_timeout, internal_error]
+                    enum: [invalid_request, invalid_verification, unauthenticated, payload_too_large, rate_limited, dependency_unavailable, request_timeout, internal_error]
+        '413': *error
+        '429': *error
+        '500': *error
+        '503': *error
+        '504': *error
+  /verify-email:
+    get:
+      description: Static confirmation form. The secret is a browser fragment. GET never activates an account.
+      responses:
+        '200':
+          description: Verification form
+          content:
+            text/html:
+              schema: {type: string}
+  /api/v1/auth/verify-email:
+    post:
+      description: Establish a password and consume the link. Invalid or expired links return 400 invalid_verification.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: {type: string, writeOnly: true, pattern: '^[A-Za-z0-9_-]{43}$'}
+                password: {type: string, minLength: 15, maxLength: 1024, x-maxBytes: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
+      responses:
+        '201':
+          description: Verified account created. Login separately.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: *yes
+                  message: *message
+                  data: {type: object, nullable: true, enum: [null]}
+        '400': *error
         '413': *error
         '429': *error
         '500': *error

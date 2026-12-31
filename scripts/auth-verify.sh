@@ -28,6 +28,13 @@ SELECT 1 / (to_regclass('auth.credentials') IS NULL)::int;
 INSERT INTO identity.users(id,public_id,status) VALUES ('10000000-0000-4000-8000-000000000001','usr-0000000000000001','active');
 SQL
     cp "$root/infrastructure/postgres/migrate.sh" infrastructure/postgres/
+    mv "$auth/0014_email_registration.up.sql" .
+    make db-init
+    docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO auth.credentials(user_id,email_normalized,password_hash)
+VALUES ('10000000-0000-4000-8000-000000000001','legacy@example.test','$argon2id$v=19$legacy');
+SQL
+    mv 0014_email_registration.up.sql "$auth/"
     ;;
   fresh) ;;
   *) exit 2 ;;

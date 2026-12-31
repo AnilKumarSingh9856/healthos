@@ -88,3 +88,7 @@ BEGIN
  THEN RAISE EXCEPTION 'unexpected Auth role privileges'; END IF;
 END $$;
 SQL
+assert_denied control_app healthos_control 'SELECT token_hash FROM auth.email_registrations'
+assert_denied auth_app healthos_control 'BEGIN; UPDATE auth.email_registrations SET expires_at=now(); ROLLBACK'
+assert_denied auth_app healthos_control 'BEGIN; UPDATE auth.credentials SET email_verified_at=now(); ROLLBACK'
+assert_denied auth_app healthos_control 'BEGIN; INSERT INTO auth.email_registrations(created_at) VALUES(now()); ROLLBACK'

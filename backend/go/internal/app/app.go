@@ -86,7 +86,7 @@ func Run(args []string) int {
 				logger.Error("signing configuration failed")
 				return 1
 			}
-			routes, err = auth.New(logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
+			routes, err = auth.New(auth.Policy(cfg.Verification), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
 			if err != nil {
 				logger.Error("auth initialization failed")
 				return 1

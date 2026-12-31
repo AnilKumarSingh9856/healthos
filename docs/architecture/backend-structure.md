@@ -55,7 +55,7 @@ Paths below are relative to `backend/go`.
 | `internal/platform/config` and `validation` | Same paths, typed environment reads and explicit validator construction |
 | `migrations/control/0011_users.up.sql` | Unchanged, followed by `internal/modules/identity/migrations/0012_identity_schema.up.sql` |
 
-The runner applies historical control migrations followed by Identity and Auth migrations using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts all three directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
+The runner merges historical control, Identity and Auth migrations by version using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts all three directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
 
 ## Verification for Go changes
 
@@ -64,7 +64,7 @@ Run `make check`, `make lint` and `make db-verify` at the root. Run `go mod veri
 
 ## Authentication verification
 
-Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with a synthetic UUIDv4 user. Both fixtures check migration replay, grants, concurrent registration, denial after status changes, rollback on credential permission loss, response schemas and health with PostgreSQL stopped.
+Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with a synthetic UUIDv4 user and adds a legacy credential at 0013 before applying 0014. Both fixtures check migration replay, duplicate version rejection, global ordering, grants, concurrent registration and activation, resend and replay behavior, local delivery failure, mounted key rotation, denial after status changes, disconnect and permission-loss rollback, response schemas and health with PostgreSQL stopped.
 
 For a local hash benchmark after building the development image and preparing its secrets, compile the test binary for the same Linux architecture and mount it into the API service. Run from the repository root on Linux.
 

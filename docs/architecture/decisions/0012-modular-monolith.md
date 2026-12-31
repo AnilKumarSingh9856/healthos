@@ -24,7 +24,25 @@ Registration needs both writes to succeed or fail together. The alternatives con
 
 The Auth application requests one atomic registration after hashing. Its PostgreSQL adapter owns begin, commit and rollback. Migration 0013 grants auth_app only insert on Identity id, public_id and status, plus credential column reads and inserts. This permits a compromised database role to insert account rows directly. It cannot read or update Identity or access the tenant database. Account lookups use the existing control pool through Identity. The control application cannot read credentials. The three API pools each allow eight connections. Budget 24 per replica before scaling.
 
-An email conflict rolls back the new user and produces the same response as success. Concurrent duplicates are resolved by the unique index. Treat an ambiguous commit as a dependency failure. Retry registration with the same normalized email. Restore Identity and Auth together from a consistent control backup. No credential backfill or automatic association with legacy users is allowed.
+A credential uniqueness conflict during activation rolls back the user and returns the generic invalid-verification error. Treat an ambiguous commit as a dependency failure. After an uncertain activation try normal login before requesting a new registration. Restore Identity and Auth together from a consistent control backup. No credential backfill or automatic association with legacy users is allowed.
+
+## Development email ownership amendment
+
+Migration 0014 defers account creation. Auth accepts an email address and reserves a verification message. It creates no Identity record and stores no password at this point. The mailbox owner chooses the password in a separate POST. A GET only returns a static form. A browser fragment carries a URL-safe Base64 secret and the form clears the fragment immediately. No external assets, cookie authentication or public message retrieval are used.
+
+Auth stores one internal UUIDv4 row per delivery reservation with the canonical address, SHA-256 digest of 32 random bytes, creation time and expiry. PostgreSQL time and recent rows determine cooldown and the rolling hourly quota. This avoids a mutable shared counter and protects valid links from unsolicited resends. Each registration removes at most 32 expired reservations older than 24 hours. No background process runs. Expiry is enforced even if cleanup has not run.
+
+| Typed environment setting | Default | Allowed range |
+| --- | --- | --- |
+| HEALTHOS_VERIFICATION_TTL | 30m | 1m to 24h |
+| HEALTHOS_VERIFICATION_COOLDOWN | 60s | 1s to 1h |
+| HEALTHOS_VERIFICATION_PER_HOUR | 5 | 1 to 100 |
+
+Set these on the development API container. Use the same policy for every replica. A per-address transaction advisory lock serializes reservation and activation. Registration commits before synthetic delivery. Failed attempts and crashes after reservation count against the allowance. Retry by registering after cooldown when quota permits. The generic 202 conceals suppression, duplicates and adapter failures. Private event categories distinguish delivery failures. A message could arrive after another link already succeeded. It is then unusable. Delivery has no durability guarantee and timing equivalence is unproven.
+
+Verification looks up the digest before hashing, releases the connection, then rechecks and conditionally deletes the unexpired digest under the lock. Identity creates the new active user through its existing contract. Auth inserts the verified credential and removes sibling challenges in the same transaction. Failure rolls back all changes, including challenge consumption. Expired, consumed and superseded sibling links return the same 400. No automatic login occurs.
+
+Legacy synthetic credentials stay unverified and reserved. Login and current-account retrieval require email_verified_at and active Identity status. Use a fresh synthetic address. There is no automatic account association, email takeover or legacy credential conversion. Keep Identity grants unchanged. The Auth role has no registration UPDATE grant. Only the synthetic mailbox stores raw delivery messages. Local file access represents control of every simulated mailbox. The operator must keep these files private and remove stale messages. This mechanism cannot establish real email ownership.
 
 ## Development JWT amendment
 
@@ -38,10 +56,10 @@ Use explicit Authorization bearer headers and browser memory only. Never persist
 
 ## Local controls and recovery
 
-Registration and login accept JSON up to 4096 bytes. Trim email, require printable ASCII and lowercase the whole address. Preserve password input up to 1024 bytes and require at least 15 characters for registration. Argon2id v19 uses 64 MiB, three passes, one lane, independent 16-byte salts and 32-byte outputs. The process allows two simultaneous hashes. Unknown accounts use a dummy hash. Generic responses reduce disclosure, though timing and testing a chosen password after registration can still reveal information. The in-memory limiter shares registration and login capacity. It allows bursts of 30 per peer IP and 10 per normalized email, refilling those amounts per minute. It caps entries at 4096 and fails closed when full. Restarts reset limits and replicas do not share them. Review abuse controls and availability before scaling.
+Registration and login accept JSON up to 4096 bytes. Trim email, require printable ASCII and lowercase the whole address. Preserve password input up to 1024 bytes and require at least 15 characters at activation. Argon2id v19 uses 64 MiB, three passes, one lane, independent 16-byte salts and 32-byte outputs. The process allows two simultaneous hashes. Unknown accounts use a dummy hash. Generic responses reduce disclosure but cannot guarantee equal timing. The in-memory limiter shares registration and login capacity. It allows bursts of 30 per peer IP and 10 per normalized email per registration or login route, refilling those amounts per minute. It caps entries at 4096 and fails closed when full. Restarts reset limits and replicas do not share them. Review abuse controls and availability before scaling.
 
 Make generates missing local Auth secrets under ignored .secrets with owner-only permissions. Losing jwt_key invalidates previous tokens on recreation. Losing auth_app requires reprovisioning. Never reuse these secrets elsewhere. For planned rotation use a private Compose override to mount the previous 32-byte hex secret at /run/secrets/jwt_previous and set HEALTHOS_JWT_PREVIOUS_KID to its former ID (initially dev1). Replace jwt_key with a fresh 32-byte random hex secret, set HEALTHOS_JWT_KID to a unique ID and recreate the API. After 15m30s from last old issuance plus clock uncertainty remove the previous mount and ID and recreate again. On compromise stop affected issuers, remove the compromised key everywhere without overlap, investigate sanitized events, replace exposed material, restart and require login. Expiry alone cannot contain a compromised signer.
 
-Public onboarding requires email verification and password recovery. Security, production, recovery and promotion gates remain open.
+Public onboarding still requires reviewed real email delivery, password recovery and abuse controls. Security, production, recovery and promotion gates remain open.
 
 Scale stateless API replicas first and budget total pool connections across replicas. Run migrations once per deployment. For extraction, measure workload and ownership needs, replace the consumer's in-process adapter, and plan data transfer, retry safety and failure handling. Add durable messaging only for a demonstrated requirement under [ADR 0009](0009-cost-conscious-infrastructure.md). No distributed runtime or production release is approved.

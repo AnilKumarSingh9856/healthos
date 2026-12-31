@@ -94,3 +94,6 @@ for name in auth_app jwt_key; do
   [[ -f "$f" && $(cat "$f") =~ ^[0-9a-f]{64}$ ]] || exit 1
   chmod 600 "$f"
 done
+[[ ! -L .secrets/mailbox ]] || exit 1
+mkdir -p .secrets/mailbox
+chmod 700 .secrets/mailbox

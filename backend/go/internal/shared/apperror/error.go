@@ -8,6 +8,7 @@ type Code string
 
 const (
 	CodeInvalidRequest        Code = "invalid_request"
+	CodeInvalidVerification   Code = "invalid_verification"
 	CodeUnauthenticated       Code = "unauthenticated"
 	CodeForbidden             Code = "forbidden"
 	CodeNotFound              Code = "not_found"
@@ -78,6 +79,8 @@ func (e *Error) Message() string {
 
 func (c Code) Message() string {
 	switch c {
+	case CodeInvalidVerification:
+		return "The verification request is invalid or expired."
 	case CodeInvalidRequest:
 		return "The request is invalid."
 	case CodeUnauthenticated:
@@ -115,7 +118,7 @@ func CodeOf(err error) (Code, bool) {
 
 func knownCode(code Code) bool {
 	switch code {
-	case CodeInvalidRequest, CodeUnauthenticated, CodeForbidden, CodeNotFound,
+	case CodeInvalidRequest, CodeInvalidVerification, CodeUnauthenticated, CodeForbidden, CodeNotFound,
 		CodeMethodNotAllowed, CodeConflict, CodePayloadTooLarge, CodeRateLimited, CodeDependencyUnavailable, CodeTimeout,
 		CodeCanceled, CodeInternal:
 		return true
@@ -126,6 +129,7 @@ func knownCode(code Code) bool {
 
 var (
 	ErrInvalidRequest        = New(CodeInvalidRequest)
+	ErrInvalidVerification   = New(CodeInvalidVerification)
 	ErrUnauthenticated       = New(CodeUnauthenticated)
 	ErrForbidden             = New(CodeForbidden)
 	ErrNotFound              = New(CodeNotFound)

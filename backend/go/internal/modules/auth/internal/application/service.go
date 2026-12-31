@@ -2,16 +2,15 @@ package application
 
 import (
 	"context"
-	"errors"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/google/uuid"
 )
 
 type Store interface {
-	Register(context.Context, string, string) error
+	Reserve(context.Context, Challenge, Policy) (bool, error)
+	Pending(context.Context, [32]byte) (string, error)
+	Activate(context.Context, string, [32]byte, string) error
 	Credential(context.Context, string) (uuid.UUID, string, error)
 	Email(context.Context, uuid.UUID) (string, error)
 }
@@ -31,27 +30,14 @@ type Issuer interface {
 
 type Service struct {
 	Store     Store
+	Delivery  Delivery
+	Policy    Policy
 	Passwords Passwords
 	Accounts  Accounts
 	Tokens    Issuer
 }
 
 func Normalize(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
-
-func (s Service) Register(ctx context.Context, email, p string) error {
-	if utf8.RuneCountInString(p) < 15 {
-		return apperror.ErrInvalidRequest
-	}
-	hash, err := s.Passwords.Hash(ctx, p)
-	if err != nil {
-		return err
-	}
-	err = s.Store.Register(ctx, Normalize(email), hash)
-	if errors.Is(err, apperror.ErrConflict) {
-		return nil
-	}
-	return err
-}
 
 func (s Service) Login(ctx context.Context, email, p string) (string, error) {
 	id, hash, err := s.Store.Credential(ctx, Normalize(email))
