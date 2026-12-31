@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func clearConfigEnvironment(t *testing.T) {
@@ -133,6 +134,25 @@ func TestDotenvRestrictedToLocalDevelopment(t *testing.T) {
 			}
 			if _, err := load(path); err == nil {
 				t.Fatal("accepted dotenv outside local development")
+			}
+		})
+	}
+}
+
+func TestVerificationPolicy(t *testing.T) {
+	clearConfigEnvironment(t)
+	t.Setenv("HEALTHOS_VERIFICATION_TTL", "20m")
+	t.Setenv("HEALTHOS_VERIFICATION_COOLDOWN", "90s")
+	t.Setenv("HEALTHOS_VERIFICATION_PER_HOUR", "3")
+	cfg, err := Load()
+	if err != nil || cfg.Verification.Lifetime != 20*time.Minute || cfg.Verification.Cooldown != 90*time.Second || cfg.Verification.PerHour != 3 {
+		t.Fatal("verification policy")
+	}
+	for _, key := range []string{"HEALTHOS_VERIFICATION_TTL", "HEALTHOS_VERIFICATION_COOLDOWN", "HEALTHOS_VERIFICATION_PER_HOUR"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "0")
+			if _, err := Load(); err == nil {
+				t.Fatal("accepted zero")
 			}
 		})
 	}

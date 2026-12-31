@@ -61,3 +61,36 @@ BEGIN
 END $$;
 ROLLBACK;
 SQL
+assert_denied auth_app healthos_tenant 'SELECT 1'
+assert_denied control_app healthos_control 'SELECT password_hash FROM auth.credentials'
+assert_denied auth_app healthos_control 'SELECT id FROM identity.users'
+assert_denied auth_app healthos_control 'UPDATE identity.users SET status = status'
+assert_denied auth_app healthos_control 'UPDATE auth.credentials SET password_hash = password_hash'
+assert_denied auth_app healthos_control 'BEGIN; DELETE FROM auth.credentials; ROLLBACK'
+assert_denied auth_app healthos_control 'BEGIN; CREATE TABLE auth.probe(id integer); ROLLBACK'
+db_psql auth_app healthos_control auth_app -c 'SELECT user_id,email_normalized,password_hash FROM auth.credentials LIMIT 0'
+db_psql auth_app healthos_control auth_app -c 'SELECT credential_version FROM auth.credentials LIMIT 0'
+assert_denied auth_app healthos_control 'UPDATE auth.credentials SET credential_version=credential_version'
+assert_denied auth_app postgres 'SELECT 1'
+assert_denied auth_app healthos_control 'SELECT status FROM identity.users'
+assert_denied auth_app healthos_control 'SELECT * FROM healthos.users'
+assert_denied auth_app healthos_control 'BEGIN; DELETE FROM identity.users; ROLLBACK'
+assert_denied auth_app healthos_control "BEGIN; UPDATE identity.users SET status='active'; ROLLBACK"
+assert_denied auth_app healthos_control 'BEGIN; INSERT INTO identity.users(created_at) VALUES(now()); ROLLBACK'
+assert_denied control_app healthos_control 'SELECT email_normalized FROM auth.credentials'
+assert_denied control_app healthos_control 'BEGIN; INSERT INTO auth.credentials DEFAULT VALUES; ROLLBACK'
+db_psql auth_app healthos_control auth_app <<'SQL'
+DO $$
+BEGIN
+ IF EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND
+   (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit))
+   OR has_database_privilege(current_user,current_database(),'TEMP')
+   OR has_schema_privilege(current_user,'identity','CREATE')
+   OR has_any_column_privilege(current_user,'identity.users','UPDATE,SELECT')
+ THEN RAISE EXCEPTION 'unexpected Auth role privileges'; END IF;
+END $$;
+SQL
+assert_denied control_app healthos_control 'SELECT token_hash FROM auth.email_registrations'
+assert_denied auth_app healthos_control 'BEGIN; UPDATE auth.email_registrations SET expires_at=now(); ROLLBACK'
+assert_denied auth_app healthos_control 'BEGIN; UPDATE auth.credentials SET email_verified_at=now(); ROLLBACK'
+assert_denied auth_app healthos_control 'BEGIN; INSERT INTO auth.email_registrations(created_at) VALUES(now()); ROLLBACK'

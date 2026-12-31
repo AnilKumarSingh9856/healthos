@@ -5,9 +5,11 @@ services:
       context: ./backend/go
     environment:
       HEALTHOS_CONTAINER: "1"
+      GOMEMLIMIT: 160MiB
     # Local secret files are owned by the developer; Make exports their UID/GID.
     user: "${HEALTHOS_UID:-65532}:${HEALTHOS_GID:-65532}"
-    secrets: [control_app, tenant_app]
+    secrets: [control_app, tenant_app, auth_app, jwt_key]
+    volumes: ["./.secrets/mailbox:/mailbox"]
     networks:
       default: {}
       database: {}
@@ -56,7 +58,7 @@ services:
     entrypoint: ["bash", "/ops/provision.sh"]
     volumes:
       - ./infrastructure/postgres:/ops:ro
-    secrets: [db_admin, control_migrator, control_app, tenant_migrator, tenant_app]
+    secrets: [db_admin, control_migrator, control_app, tenant_migrator, tenant_app, auth_app]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -74,6 +76,7 @@ services:
       - ./infrastructure/postgres:/ops:ro
       - ./backend/go/migrations:/migrations:ro
       - ./backend/go/internal/modules/identity/migrations:/modules/identity:ro
+      - ./backend/go/internal/modules/auth/migrations:/modules/auth:ro
     secrets: [control_migrator, tenant_migrator]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -91,7 +94,7 @@ services:
     entrypoint: ["bash", "/ops/verify.sh"]
     volumes:
       - ./infrastructure/postgres:/ops:ro
-    secrets: [control_app, tenant_app]
+    secrets: [control_app, tenant_app, auth_app]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -102,6 +105,10 @@ networks:
 volumes:
   postgres_data:
 secrets:
+  auth_app:
+    file: ./.secrets/auth_app
+  jwt_key:
+    file: ./.secrets/jwt_key
   db_admin:
     file: ./.secrets/db_admin
   control_migrator:

@@ -4,16 +4,23 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 	"github.com/joho/godotenv"
 )
 
+type Verification struct {
+	Lifetime, Cooldown time.Duration
+	PerHour            int
+}
 type Config struct {
-	Environment string `validate:"required,oneof=development test production"`
-	Container   bool
-	HTTP        HTTPConfig `validate:"required"`
-	Log         LogConfig  `validate:"required"`
+	Verification Verification
+	JWT          JWT
+	Environment  string `validate:"required,oneof=development test production"`
+	Container    bool
+	HTTP         HTTPConfig `validate:"required"`
+	Log          LogConfig  `validate:"required"`
 }
 
 type HTTPConfig struct {
@@ -58,6 +65,14 @@ func load(dotenvPath string) (Config, error) {
 		return fallback
 	}
 	var cfg Config
+	lifetime, e1 := time.ParseDuration(get("HEALTHOS_VERIFICATION_TTL", "30m"))
+	cooldown, e2 := time.ParseDuration(get("HEALTHOS_VERIFICATION_COOLDOWN", "60s"))
+	perHour, e3 := strconv.Atoi(get("HEALTHOS_VERIFICATION_PER_HOUR", "5"))
+	if e1 != nil || e2 != nil || e3 != nil || lifetime < time.Minute || lifetime > 24*time.Hour || cooldown < time.Second || cooldown > time.Hour || perHour < 1 || perHour > 100 {
+		return Config{}, errors.New("invalid verification policy")
+	}
+	cfg.Verification = Verification{Lifetime: lifetime, Cooldown: cooldown, PerHour: perHour}
+	cfg.JWT = JWT{Active: get("HEALTHOS_JWT_KID", "dev1"), Previous: get("HEALTHOS_JWT_PREVIOUS_KID", "")}
 	cfg.Environment = get("HEALTHOS_ENVIRONMENT", "development")
 	cfg.Log.Level = get("HEALTHOS_LOG_LEVEL", "info")
 	cfg.HTTP.Address = get("HEALTHOS_HTTP_ADDRESS", "")

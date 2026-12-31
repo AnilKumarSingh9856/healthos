@@ -23,10 +23,13 @@ var (
 
 // OpenLocal is deliberately development-only. Production requires TLS and reviewed configuration.
 func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool, error) {
-	if !container || (plane != "control" && plane != "tenant") {
+	if !container || (plane != "control" && plane != "tenant" && plane != "auth") {
 		return nil, ErrUnsupportedLocalConfig
 	}
 	role := plane + "_app"
+	if plane == "auth" {
+		plane = "control"
+	}
 	secret, err := os.ReadFile("/run/secrets/" + role)
 	if err != nil || !secretPattern.MatchString(strings.TrimSpace(string(secret))) {
 		return nil, ErrCredentialUnavailable
@@ -50,8 +53,8 @@ func OpenLocal(ctx context.Context, plane string, container bool) (*pgxpool.Pool
 	return pool, nil
 }
 
-func Check(ctx context.Context, control, tenant *pgxpool.Pool) error {
-	for _, p := range []*pgxpool.Pool{control, tenant} {
+func Check(ctx context.Context, pools ...*pgxpool.Pool) error {
+	for _, p := range pools {
 		if p == nil || ctx.Err() != nil || p.Ping(ctx) != nil {
 			return errors.New("database unavailable")
 		}

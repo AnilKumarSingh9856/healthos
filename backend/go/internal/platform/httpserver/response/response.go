@@ -118,6 +118,8 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, value any) er
 
 func errorCode(err error) (apperror.Code, int) {
 	switch {
+	case errors.Is(err, apperror.ErrInvalidVerification):
+		return apperror.CodeInvalidVerification, http.StatusBadRequest
 	case errors.Is(err, apperror.ErrInvalidRequest):
 		return apperror.CodeInvalidRequest, http.StatusBadRequest
 	case errors.Is(err, apperror.ErrUnauthenticated):

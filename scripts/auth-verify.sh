@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Isolated development only. Never use an existing project or database.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+fixture=$(mktemp -d)
+export COMPOSE_PROJECT_NAME="hosjwt$(openssl rand -hex 8)"
+export HEALTHOS_UID=$(id -u) HEALTHOS_GID=$(id -g)
+unset COMPOSE_FILE
+cd "$fixture"
+cp -r "$root"/{scripts,infrastructure,Makefile,compose.yaml} .
+mkdir -p backend/go
+cp -r "$root"/backend/go/{cmd,internal,tests,migrations,go.mod,go.sum,Dockerfile,.dockerignore} backend/go/
+identity=backend/go/internal/modules/identity/migrations
+auth=backend/go/internal/modules/auth/migrations
+sed -i 's/127.0.0.1:18080:8080/127.0.0.1::8080/' compose.yaml
+cleanup() {
+  docker compose down -v --remove-orphans
+  python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$fixture"
+}
+trap cleanup EXIT
+case "${1:-fresh}" in
+  populated)
+    # Bootstrap the preceding schema using the unchanged migrations through 0012.
+    sed -i 's| /modules/auth/\*.up.sql||' infrastructure/postgres/migrate.sh
+    make db-init
+    docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 1 / (to_regclass('auth.credentials') IS NULL)::int;
+INSERT INTO identity.users(id,public_id,status) VALUES ('10000000-0000-4000-8000-000000000001','usr-0000000000000001','active');
+SQL
+    cp "$root/infrastructure/postgres/migrate.sh" infrastructure/postgres/
+    mv "$auth/0014_email_registration.up.sql" .
+    mv "$auth/0015_credential_version.up.sql" .
+    make db-init
+    docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO auth.credentials(user_id,email_normalized,password_hash)
+VALUES ('10000000-0000-4000-8000-000000000001','legacy@example.test','$argon2id$v=19$legacy');
+SQL
+    mv 0014_email_registration.up.sql "$auth/"
+    make db-init
+    docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO identity.users(id,public_id,status)
+VALUES ('10000000-0000-4000-8000-000000000002','usr-0000000000000002','active');
+INSERT INTO auth.credentials(user_id,email_normalized,password_hash,email_verified_at)
+VALUES ('10000000-0000-4000-8000-000000000002','verified-legacy@example.test',
+        '$argon2id$v=19$legacy',now());
+SQL
+    mv 0015_credential_version.up.sql "$auth/"
+    make db-init
+    ;;
+  fresh) ;;
+  *) exit 2 ;;
+esac
+make db-verify
+make db-verify
+# Fixture migrations in the temporary project only. The earlier version
+# must run first even though its directory sorts after Identity in the runner.
+echo 'SELECT 1;' > "$identity/0013_duplicate.up.sql"
+if docker compose run --rm -T db-migrate --verify >duplicate.log 2>&1; then
+  echo "Duplicate version accepted" >&2
+  exit 1
+fi
+grep -q 'Duplicate migration version control/0013' duplicate.log
+mv "$identity/0013_duplicate.up.sql" duplicate.sql
+echo 'CREATE TABLE auth.order_probe(id integer);' > "$auth/8999_order.up.sql"
+echo 'DROP TABLE auth.order_probe;' > "$identity/9000_order.up.sql"
+docker compose run --rm -T db-migrate
+
+if [[ ${1:-fresh} == populated ]]; then
+  docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
+SELECT 1 / (count(*)=1)::int FROM identity.users WHERE id='10000000-0000-4000-8000-000000000001' AND public_id='usr-0000000000000001';
+SQL
+fi
+docker compose up --build -d --wait api
+port=$(docker compose port api 8080)
+python3 "$root/scripts/verify-health.py" --port "${port##*:}" --readiness 200
+python3 "$root/scripts/verify-auth.py"
+port=$(docker compose port api 8080)
+docker compose stop postgres
+python3 "$root/scripts/verify-health.py" --port "${port##*:}" --readiness 503

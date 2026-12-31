@@ -6,21 +6,31 @@ mode=${1:-apply}
 for plane in control tenant; do
   role="${plane}_migrator"
   db="healthos_$plane"
+  files=(/migrations/"$plane"/*.up.sql)
+  if [[ "$plane" == control ]]; then
+    files+=(/modules/identity/*.up.sql /modules/auth/*.up.sql)
+  fi
+  declare -A by_version=()
+  for file in "${files[@]}"; do
+    [[ -f "$file" ]] || { echo "Missing migrations for $plane" >&2; exit 1; }
+    name=$(basename "$file")
+    [[ "$name" =~ ^([0-9]{4})_[a-z0-9_]+\.up\.sql$ ]] || exit 1
+    version=${BASH_REMATCH[1]}
+    [[ ! -v by_version[$version] ]] || { echo "Duplicate migration version $plane/$version" >&2; exit 1; }
+    by_version[$version]=$file
+  done
+  ordered=$(printf '%s\n' "${!by_version[@]}" | LC_ALL=C sort)
+  mapfile -t versions <<< "$ordered"
   # Bootstrap v1 is deliberately idempotent. A previous untracked v1 is adopted
   # only by replaying the existing bootstrap; later migrations are immutable.
   if [[ "$mode" == apply ]]; then
     db_psql "$role" "$db" "$role" --single-transaction --file="/migrations/$plane/0001_foundation.up.sql"
     db_psql "$role" "$db" "$role" --single-transaction -c "SELECT pg_advisory_xact_lock(728002); ALTER TABLE healthos.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
   fi
-  files=(/migrations/"$plane"/*.up.sql)
-  if [[ "$plane" == control ]]; then
-    files+=(/modules/identity/*.up.sql)
-  fi
-  for file in "${files[@]}"; do
-    [[ -f "$file" ]] || { echo "Missing migrations for $plane" >&2; exit 1; }
+  for version in "${versions[@]}"; do
+    file=${by_version[$version]}
     name=$(basename "$file")
-    [[ "$name" =~ ^([0-9]{4})_[a-z0-9_]+\.up\.sql$ ]] || exit 1
-    version=$((10#${BASH_REMATCH[1]}))
+    version=$((10#$version))
     hash=$(sha256sum "$file" | cut -d ' ' -f 1)
     if [[ "$mode" == --verify ]]; then
       actual=$(db_psql "$role" "$db" "$role" -qAt -c "SELECT checksum FROM healthos.schema_migrations WHERE version=$version")

@@ -9,10 +9,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/config"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/database"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/logging"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 )
 
 // Run closes process resources before returning the exit status.
@@ -47,6 +50,7 @@ func Run(args []string) int {
 		return 1
 	}
 	var ready httpserver.Readiness
+	var routes httpserver.RouteRegistrar
 	if cfg.Container {
 		control, err := database.OpenLocal(context.Background(), "control", cfg.Container)
 		if err != nil {
@@ -70,10 +74,29 @@ func Run(args []string) int {
 		}
 		defer tenant.Close()
 		ready = func(ctx context.Context) error { return database.Check(ctx, control, tenant) }
+		if cfg.Environment == "development" {
+			pool, err := database.OpenLocal(context.Background(), "auth", true)
+			if err != nil {
+				logger.Error("auth database configuration failed")
+				return 1
+			}
+			defer pool.Close()
+			keys, err := cfg.JWT.Keys()
+			if err != nil {
+				logger.Error("signing configuration failed")
+				return 1
+			}
+			routes, err = auth.New(auth.Policy(cfg.Verification), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
+			if err != nil {
+				logger.Error("auth initialization failed")
+				return 1
+			}
+			ready = func(ctx context.Context) error { return database.Check(ctx, control, tenant, pool) }
+		}
 	}
 	handler := httpserver.NewWithPanicObserver(ready, func(ctx context.Context) {
 		logger.Error("HTTP handler panic", "request_id", httpserver.RequestID(ctx))
-	})
+	}, routes)
 	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
