@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/password"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -24,7 +27,7 @@ func TestDuplicateAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := Handler{Signer: signer, Logger: slog.Default()}
-	raw, err := signer.Issue(uuid.New())
+	raw, err := signer.Issue(uuid.New(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +39,126 @@ func TestDuplicateAuthorization(t *testing.T) {
 	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != "Bearer" {
 		t.Fatal("missing challenge")
 	}
+}
+
+type authenticationStore struct {
+	email   string
+	version int64
+	err     error
+	reads   int
+}
+
+func (*authenticationStore) Reserve(context.Context, application.Challenge, application.Policy) (bool, error) {
+	panic("unexpected Reserve")
+}
+func (*authenticationStore) Pending(context.Context, [32]byte) (string, error) {
+	panic("unexpected Pending")
+}
+func (*authenticationStore) Activate(context.Context, string, [32]byte, string) error {
+	panic("unexpected Activate")
+}
+func (*authenticationStore) Credential(context.Context, string) (application.Credential, error) {
+	panic("unexpected Credential")
+}
+func (s *authenticationStore) AccountCredential(context.Context, uuid.UUID) (string, int64, error) {
+	s.reads++
+	return s.email, s.version, s.err
+}
+
+type authenticationAccounts struct {
+	calls  int
+	public string
+	err    error
+}
+
+func (a *authenticationAccounts) ActivePublicID(context.Context, uuid.UUID) (string, error) {
+	a.calls++
+	return a.public, a.err
+}
+
+func TestInvalidJWTRejectedBeforeDatabaseAccess(t *testing.T) {
+	key := make([]byte, 32)
+	signer, err := token.New("dev", map[string][]byte{"dev": key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	now := time.Now().Truncate(time.Second)
+	claims := jwt.MapClaims{
+		"iss": "healthos-api", "aud": "healthos-client", "sub": id.String(),
+		"iat": now.Unix(), "exp": now.Add(token.Lifetime).Unix(),
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	tok.Header["kid"] = "dev"
+	raw, err := tok.SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &authenticationStore{email: "person@example.test", version: 1}
+	h := Handler{
+		Signer: signer, Logger: slog.Default(),
+		Service: application.Service{Store: store},
+	}
+	req := httptest.NewRequest("GET", "/api/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	w := httptest.NewRecorder()
+	h.authenticate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("claimless JWT passed authentication")
+	})).ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized || store.reads != 0 {
+		t.Fatalf("status=%d database reads=%d", w.Code, store.reads)
+	}
+}
+
+func TestProtectedRequestFailsClosedAndMeReusesValidationResults(t *testing.T) {
+	id := uuid.New()
+	key := make([]byte, 32)
+	signer, err := token.New("dev", map[string][]byte{"dev": key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := signer.Issue(id, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("dependency failure", func(t *testing.T) {
+		store := &authenticationStore{err: apperror.ErrDependencyUnavailable}
+		accounts := &authenticationAccounts{}
+		h := Handler{
+			Signer: signer, Logger: slog.Default(),
+			Service: application.Service{Store: store, Accounts: accounts},
+		}
+		req := httptest.NewRequest("GET", "/api/v1/me", nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		w := httptest.NewRecorder()
+		h.authenticate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Fatal("database failure passed authentication")
+		})).ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable || store.reads != 1 || accounts.calls != 0 {
+			t.Fatalf("status=%d auth reads=%d identity reads=%d", w.Code, store.reads, accounts.calls)
+		}
+	})
+	t.Run("validated projection reused by me", func(t *testing.T) {
+		store := &authenticationStore{email: "person@example.test", version: 4}
+		accounts := &authenticationAccounts{public: "usr-0123456789abcdef"}
+		h := Handler{
+			Signer: signer, Logger: slog.Default(),
+			Service: application.Service{Store: store, Accounts: accounts},
+		}
+		req := httptest.NewRequest("GET", "/api/v1/me", nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		w := httptest.NewRecorder()
+		h.authenticate(http.HandlerFunc(h.me)).ServeHTTP(w, req)
+		if w.Code != http.StatusOK || store.reads != 1 || accounts.calls != 1 {
+			t.Fatalf("status=%d auth reads=%d identity reads=%d", w.Code, store.reads, accounts.calls)
+		}
+		var body struct {
+			Data map[string]string `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Data["email"] != store.email {
+			t.Fatalf("invalid /me response: %v %s", err, w.Body.String())
+		}
+	})
 }
 
 func TestIPLimit(t *testing.T) {

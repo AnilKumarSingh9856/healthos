@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/google/uuid"
 )
 
@@ -11,8 +12,21 @@ type Store interface {
 	Reserve(context.Context, Challenge, Policy) (bool, error)
 	Pending(context.Context, [32]byte) (string, error)
 	Activate(context.Context, string, [32]byte, string) error
-	Credential(context.Context, string) (uuid.UUID, string, error)
-	Email(context.Context, uuid.UUID) (string, error)
+	Credential(context.Context, string) (Credential, error)
+	AccountCredential(context.Context, uuid.UUID) (string, int64, error)
+}
+
+type Credential struct {
+	UserID            uuid.UUID
+	PasswordHash      string
+	CredentialVersion int64
+}
+
+type Account struct {
+	UserID            uuid.UUID
+	PublicID          string
+	Email             string
+	CredentialVersion int64
 }
 
 type Passwords interface {
@@ -25,7 +39,7 @@ type Accounts interface {
 }
 
 type Issuer interface {
-	Issue(uuid.UUID) (string, error)
+	Issue(uuid.UUID, int64) (string, error)
 }
 
 type Service struct {
@@ -40,24 +54,35 @@ type Service struct {
 func Normalize(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
 
 func (s Service) Login(ctx context.Context, email, p string) (string, error) {
-	id, hash, err := s.Store.Credential(ctx, Normalize(email))
+	credential, err := s.Store.Credential(ctx, Normalize(email))
 	if err != nil {
 		return "", err
 	}
-	if err = s.Passwords.Verify(ctx, p, hash); err != nil {
+	if err = s.Passwords.Verify(ctx, p, credential.PasswordHash); err != nil {
 		return "", err
 	}
-	if _, err = s.Accounts.ActivePublicID(ctx, id); err != nil {
+	if _, err = s.Accounts.ActivePublicID(ctx, credential.UserID); err != nil {
 		return "", err
 	}
-	return s.Tokens.Issue(id)
+	return s.Tokens.Issue(credential.UserID, credential.CredentialVersion)
 }
 
-func (s Service) Me(ctx context.Context, id uuid.UUID) (string, string, error) {
+func (s Service) Authenticate(ctx context.Context, id uuid.UUID, credentialVersion int64) (Account, error) {
+	email, currentVersion, err := s.Store.AccountCredential(ctx, id)
+	if err != nil {
+		return Account{}, err
+	}
+	if credentialVersion <= 0 || currentVersion != credentialVersion {
+		return Account{}, apperror.ErrUnauthenticated
+	}
 	public, err := s.Accounts.ActivePublicID(ctx, id)
 	if err != nil {
-		return "", "", err
+		return Account{}, err
 	}
-	email, err := s.Store.Email(ctx, id)
-	return public, email, err
+	return Account{
+		UserID:            id,
+		PublicID:          public,
+		Email:             email,
+		CredentialVersion: currentVersion,
+	}, nil
 }

@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  description: JSON bodies are limited to 4096 bytes. Property names are case-sensitive and unique. Password limits apply to decoded UTF-8 bytes.
+  description: JSON bodies are limited to 4096 bytes. Property names are case-sensitive and unique. Password limits apply to decoded UTF-8 bytes. Protected requests validate the JWT credential_version against authoritative Auth database state; tokens without this claim or with a stale version require re-login.
   title: HealthOS development authentication
   version: 2.0.0
 paths:
@@ -93,6 +93,7 @@ paths:
         '504': *error
   /api/v1/auth/login:
     post:
+      description: Issues a short-lived access token with a positive credential_version. Tokens issued before credential-version enforcement or before a credential change are rejected; log in again to obtain a current token.
       requestBody:
         required: true
         content:
@@ -134,6 +135,7 @@ paths:
   /api/v1/me:
     get:
       security: [{bearer: []}]
+      description: Requires a valid JWT whose credential_version matches the verified Auth credential. The current Identity account must also be active. A stale token requires re-login.
       responses:
         '200':
           description: Currently active account

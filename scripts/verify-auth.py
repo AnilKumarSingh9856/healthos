@@ -34,6 +34,14 @@ def sql(statement):
     ], text=True).strip()
 
 
+def sql_fails(statement, expected):
+    result = subprocess.run([
+        "docker", "compose", "exec", "-T", "postgres", "psql", "-X", "-U", "postgres",
+        "-d", "healthos_control", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", statement,
+    ], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert result.returncode != 0 and expected in result.stdout, result.stdout
+
+
 def call(path, expected, data=None, bearer=None):
     conn = HTTPConnection("127.0.0.1", port, timeout=10)
     method = "GET" if path == me else "POST"
@@ -147,7 +155,14 @@ assert counts() == initial
 
 if before:
     assert sql("SELECT email_verified_at IS NULL FROM auth.credentials WHERE email_normalized='legacy@example.test'") == "t"
+    assert sql("SELECT credential_version=1 FROM auth.credentials WHERE email_normalized='legacy@example.test'") == "t"
+    assert sql("SELECT email_verified_at IS NOT NULL AND credential_version=1 FROM auth.credentials WHERE email_normalized='verified-legacy@example.test'") == "t"
+    sql_fails(
+        "UPDATE auth.credentials SET credential_version=0 WHERE email_normalized='legacy@example.test'",
+        "credentials_credential_version_positive",
+    )
     call(login, 401, dict(account, email="legacy@example.test"))
+    call(login, 401, dict(account, email="verified-legacy@example.test"))
     assert call(register, 202, {"email": "legacy@example.test"}) == first
     assert not messages("legacy@example.test")
 
@@ -170,14 +185,21 @@ assert invalid in results
 assert call(verify, 400, chosen) == call(verify, 400, dict(chosen, token=sibling)) == invalid
 assert int(sql("SELECT count(*) FROM identity.users")) == before + 1
 assert sql("SELECT count(*) FROM auth.email_registrations") == "0"
-assert sql("SELECT substr(user_id::text,15,1) FROM auth.credentials WHERE email_verified_at IS NOT NULL") == "7"
+assert sql("SELECT credential_version=1 FROM auth.credentials WHERE email_normalized='synthetic@example.test'") == "t"
+assert sql("SELECT substr(user_id::text,15,1) FROM auth.credentials WHERE email_normalized='synthetic@example.test' AND email_verified_at IS NOT NULL") == "7"
 sent = messages(email)
 assert call(register, 202, address) == first and messages(email) == sent
 wrong = call(login, 401, dict(account, password="wrong"))
 assert wrong == call(login, 401, dict(account, email="missing@example.test"))
 token = call(login, 200, account)["data"]["access_token"]
+claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+assert type(claims["credential_version"]) is int and claims["credential_version"] == 1
 auth = "Bearer " + token
 assert call(me, 200, bearer=auth)["data"]["email"] == email.lower()
+sql_fails(
+    "UPDATE auth.credentials SET credential_version=0 WHERE email_normalized='synthetic@example.test'",
+    "credentials_credential_version_positive",
+)
 for header in (None, "Basic x", "Bearer malformed", auth + "x"):
     call(me, 401, bearer=header)
 check_logs(*sent, token)
@@ -187,6 +209,12 @@ new_auth = "Bearer " + call(login, 200, account)["data"]["access_token"]
 rotate(False)
 call(me, 401, bearer=auth)
 auth = new_auth
+call(me, 200, bearer=auth)
+sql("UPDATE auth.credentials SET credential_version=credential_version+1 WHERE email_normalized='synthetic@example.test'")
+call(me, 401, bearer=auth)
+auth = "Bearer " + call(login, 200, account)["data"]["access_token"]
+claims = json.loads(base64.urlsafe_b64decode(auth.split()[1].split(".")[1] + "=="))
+assert type(claims["credential_version"]) is int and claims["credential_version"] == 2
 call(me, 200, bearer=auth)
 # A valid password and previously issued bearer are insufficient without verification.
 sql("UPDATE auth.credentials SET email_verified_at=NULL WHERE email_normalized='synthetic@example.test'")
@@ -229,4 +257,8 @@ assert counts() == old_counts
 sql("GRANT INSERT (user_id,email_normalized,password_hash,email_verified_at) ON auth.credentials TO auth_app")
 call(verify, 201, pending)
 check_logs(*messages(retry), *messages(rollback), *sent, token, auth.split()[1])
+sql("DELETE FROM auth.credentials WHERE email_normalized='synthetic@example.test'")
+call(me, 401, bearer=auth)
+subprocess.run(["docker", "compose", "stop", "postgres"], check=True, stdout=subprocess.DEVNULL)
+call(me, 503, bearer=auth)
 print("Email-first activation, replay, race, rollback, limits, delivery, eligibility, rotation and contract checks passed.")

@@ -69,6 +69,8 @@ assert_denied auth_app healthos_control 'UPDATE auth.credentials SET password_ha
 assert_denied auth_app healthos_control 'BEGIN; DELETE FROM auth.credentials; ROLLBACK'
 assert_denied auth_app healthos_control 'BEGIN; CREATE TABLE auth.probe(id integer); ROLLBACK'
 db_psql auth_app healthos_control auth_app -c 'SELECT user_id,email_normalized,password_hash FROM auth.credentials LIMIT 0'
+db_psql auth_app healthos_control auth_app -c 'SELECT credential_version FROM auth.credentials LIMIT 0'
+assert_denied auth_app healthos_control 'UPDATE auth.credentials SET credential_version=credential_version'
 assert_denied auth_app postgres 'SELECT 1'
 assert_denied auth_app healthos_control 'SELECT status FROM identity.users'
 assert_denied auth_app healthos_control 'SELECT * FROM healthos.users'

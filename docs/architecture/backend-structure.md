@@ -64,7 +64,7 @@ Run `make check`, `make lint` and `make db-verify` at the root. Run `go mod veri
 
 ## Authentication verification
 
-Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with a synthetic UUIDv4 user and adds a legacy credential at 0013 before applying 0014. Both fixtures check migration replay, duplicate version rejection, global ordering, grants, concurrent registration and activation, resend and replay behavior, local delivery failure, mounted key rotation, denial after status changes, disconnect and permission-loss rollback, response schemas and health with PostgreSQL stopped.
+Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with synthetic UUIDv4 users, adds unverified and verified legacy credentials before 0015, and checks their version-1 backfill without changing verification state. Both fixtures check migration replay, duplicate version rejection, global ordering, grants, version constraints and stale-token denial, concurrent registration and activation, resend and replay behavior, local delivery failure, mounted key rotation, denial after status changes, disconnect and permission-loss rollback, response schemas, protected-request fail-closed behavior and health with PostgreSQL stopped. Every `/me` request performs authoritative Auth credential-version and Identity eligibility checks; it does not use a stale cache.
 
 For a local hash benchmark after building the development image and preparing its secrets, compile the test binary for the same Linux architecture and mount it into the API service. Run from the repository root on Linux.
 

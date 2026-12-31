@@ -21,7 +21,6 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
-	"github.com/google/uuid"
 )
 
 type Handler struct {
@@ -156,29 +155,35 @@ func (h *Handler) authenticate(next http.Handler) http.Handler {
 		if len(r.Header.Values("Authorization")) != 1 || !strings.EqualFold(scheme, "Bearer") {
 			raw = ""
 		}
-		id, err := h.Signer.Verify(raw)
+		id, credentialVersion, err := h.Signer.Verify(raw)
 		if err != nil {
 			h.audit(r, "auth.bearer", err)
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			_ = response.WriteError(w, r, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), subjectKey{}, id)))
+		account, err := h.Service.Authenticate(r.Context(), id, credentialVersion)
+		if err != nil {
+			h.audit(r, "auth.bearer", err)
+			if errors.Is(err, apperror.ErrUnauthenticated) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+			}
+			_ = response.WriteError(w, r, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), subjectKey{}, account)))
 	})
 }
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
-	id, _ := r.Context().Value(subjectKey{}).(uuid.UUID)
-	public, email, err := h.Service.Me(r.Context(), id)
-	h.audit(r, "auth.me", err)
-	if err != nil {
-		if errors.Is(err, apperror.ErrUnauthenticated) {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-		}
-		_ = response.WriteError(w, r, err)
+	account, ok := r.Context().Value(subjectKey{}).(application.Account)
+	if !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		_ = response.WriteError(w, r, apperror.ErrUnauthenticated)
 		return
 	}
-	_ = response.WriteSuccess(w, r, 200, "Account retrieved successfully.", map[string]string{"public_id": public, "email": email, "status": "active"})
+	h.audit(r, "auth.me", nil)
+	_ = response.WriteSuccess(w, r, 200, "Account retrieved successfully.", map[string]string{"public_id": account.PublicID, "email": account.Email, "status": "active"})
 }
 
 func deadline(next http.Handler) http.Handler {

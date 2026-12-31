@@ -27,7 +27,7 @@ The API accepts email only and returns a generic 202. When eligible, the local a
 
 Keep this directory private and discard test messages after use. It contains live bearer secrets until verification or expiry. Never paste them into reports or shell commands. The default link targets the standard Compose loopback port 18080. Repeating registration requests another link subject to cooldown and quota. Existing links remain valid until expiry or successful activation.
 
-Existing synthetic credentials have no verification timestamp and are disabled for login and current-account access. Their addresses remain reserved. For development use a new synthetic address. No old user or credential is changed, and no recovery or reactivation route is provided.
+Existing synthetic credentials have no verification timestamp and are disabled for login and current-account access. Their addresses remain reserved. For development use a new synthetic address. Migration 0015 assigns existing credentials credential version 1 without changing their hashes, verification timestamps or account status. JWTs carry that version, and every protected request checks it against Auth PostgreSQL state as well as the current Identity eligibility. Tokens without the claim or with an old version require re-login. No recovery or reactivation route is provided.
 
 ## Existing development databases
 
