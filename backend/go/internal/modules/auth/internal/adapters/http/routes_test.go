@@ -18,6 +18,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/token"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/validation"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/actor"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -174,9 +175,16 @@ func TestProtectedRequestFailsClosedAndMeReusesValidationResults(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/v1/me", nil)
 		req.Header.Set("Authorization", "Bearer "+raw)
 		w := httptest.NewRecorder()
-		h.authenticate(http.HandlerFunc(h.me)).ServeHTTP(w, req)
+		var authenticated actor.Actor
+		h.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			authenticated, _ = actor.FromContext(r.Context())
+			h.me(w, r)
+		})).ServeHTTP(w, req)
 		if w.Code != http.StatusOK || store.reads != 1 || accounts.calls != 1 {
 			t.Fatalf("status=%d auth reads=%d identity reads=%d", w.Code, store.reads, accounts.calls)
+		}
+		if authenticated.UserID != id {
+			t.Fatalf("invalid actor handoff: %+v", authenticated)
 		}
 		var body struct {
 			Data map[string]string `json:"data"`

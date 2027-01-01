@@ -1,6 +1,6 @@
 # HealthOS
 
-Local development uses a Go API and PostgreSQL in Docker. The [development authentication API](contracts/openapi/auth.yaml) supports synthetic registration, login and current-account retrieval. Read the [security limits and key procedures](docs/architecture/decisions/0012-modular-monolith.md) before using it.
+Local development uses a Go API and PostgreSQL in Docker. The [development authentication API](contracts/openapi/auth.yaml) supports synthetic registration, login and current-account retrieval. The [Identity profile contract](contracts/openapi/identity.yaml) documents self-service personal display names. Read the [security limits and key procedures](docs/architecture/decisions/0012-modular-monolith.md) before using the local flows.
 
 ## Run locally
 
@@ -37,19 +37,25 @@ Recovery tokens are random, single-use, stored only as SHA-256 digests, and expi
 
 The private mailbox directory is created owner-only by `scripts/dev-secrets.sh`; message files are owner-readable/writable. Messages contain live secrets. New filenames preserve the original PostgreSQL expiry even if you change either TTL or touch the file. Keep filenames intact. Legacy and damaged names are retained for manual review and secure disposal after expiry. Cleanup scans and sorts the directory and deletes at most 32 files per invocation. Run `make auth-maintenance` periodically to remove expired Auth challenges, stale IP buckets, and expired mailbox messages; each run is batch-limited. No external email is sent. Never paste message contents or recovery tokens into logs, reports, terminals or tickets.
 
+## Personal Identity profile
+
+The local development API exposes only the authenticated account's optional personal display name through `GET` and `PATCH /api/v1/me/profile`. Identity owns profile data and enforces active-account eligibility; Auth validates the bearer, credential version and account before handing a minimal internal user ID to Identity. The existing `/api/v1/me` response is unchanged.
+
+PATCH requires both `display_name` (string or explicit `null`) and a positive `version`. The name is Unicode-trimmed and NFC-normalized, permits multilingual scripts, and is limited to 100 code points and 400 UTF-8 bytes. Control characters and unsafe directional formatting controls are rejected. A successful change increments the independent profile version. Identical current values preserve the version and timestamp; stale versions return 409 `conflict`. Read the [Identity profile contract](contracts/openapi/identity.yaml) and [ADR 0014](docs/architecture/decisions/0014-universal-identity-profile-and-authenticated-actor.md) for precise behavior and limitations. Profile values are personal data; they are not legal names or authorization attributes.
+
 ## Existing development databases
 
-Back up the database and stop old application processes before upgrading. Control migration 0011 replaces retired versions 0002 through 0010 for fresh installations. On upgrade it archives the prior control schema in `legacy_control`, revokes application access and copies IDs, status and timestamps into `healthos.users`. Only users from version 0004 need public IDs assigned. Migration 0012 moves the table to `identity.users` and preserves reads and inserts through a `healthos.users` view. Archived data stays on disk. Migration 0013 adds Auth credentials without backfilling accounts. Keep the generated auth_app and jwt_key files private alongside the original database secrets.
+Back up the database and stop old application processes before upgrading. Control migration 0011 replaces retired versions 0002 through 0010 for fresh installations. On upgrade it archives the prior control schema in `legacy_control`, revokes application access and copies IDs, status and timestamps into `healthos.users`. Only users from version 0004 need public IDs assigned. Migration 0012 moves the table to `identity.users` and preserves reads and inserts through a `healthos.users` view. Archived data stays on disk. Migration 0013 adds Auth credentials without backfilling accounts. Migration 0017 adds optional profile fields and replaces broad `control_app` table permissions with reviewed column-level grants while preserving the compatibility view. Keep the generated auth_app and jwt_key files private alongside the original database secrets.
 
 ## Verification
 
-Run `make check` and `make lint` with Go 1.27.5. Run `make db-verify` for migration, privilege, user constraint and tenant isolation checks. For live HTTP checks, install `scripts/health-requirements.txt` in a virtual environment and run `make foundation-verify` and `make health-verify` with the development API running.
+Run `make check` and `make lint` with Go 1.27.5. Run `make db-verify` for migration, privilege, user constraint and tenant isolation checks. For live HTTP checks, install `scripts/health-requirements.txt` in a virtual environment and run `make foundation-verify` and `make health-verify` with the development API running. The OpenAPI probe in the Auth fixture validates both the Auth and Identity contracts and exercises profile access with two synthetic users.
 
-Run both isolated integration suites with the same Python environment and Docker available. They use random loopback ports and remove their disposable projects on exit. The Python Auth probe injects permission failures and must run only through this wrapper. The wrapper also runs the tagged PostgreSQL concurrency tests three times inside the disposable database container. It requires the pinned Go toolchain on the host. Never run fixture probes against an existing database.
+Run both isolated integration suites with the same Python environment and Docker available. They use random loopback ports and remove their disposable projects on exit. The Python Auth probe injects permission failures and must run only through this wrapper. The wrapper vets the `authfixture` and `identityfixture` Go tests and runs each tagged PostgreSQL fixture three times inside the disposable database container on both fresh and populated schemas. It requires the pinned Go toolchain on the host. Never run fixture probes against an existing database.
 
 ```sh
 uv run --with-requirements scripts/health-requirements.txt -- bash scripts/auth-verify.sh fresh
 uv run --with-requirements scripts/health-requirements.txt -- bash scripts/auth-verify.sh populated
 ```
 
-See [ADR 0013](docs/architecture/decisions/0013-auth-password-recovery-and-credential-revocation.md), [backend conventions](docs/architecture/backend-structure.md) and [contributing](CONTRIBUTING.md). Development recovery does not claim production readiness; production, healthcare security, availability, recovery, staging-promotion and release gates remain open.
+See [ADR 0013](docs/architecture/decisions/0013-auth-password-recovery-and-credential-revocation.md), [ADR 0014](docs/architecture/decisions/0014-universal-identity-profile-and-authenticated-actor.md), [backend conventions](docs/architecture/backend-structure.md) and [contributing](CONTRIBUTING.md). Development recovery and profile functionality do not claim production readiness; production, healthcare security, availability, recovery, account-revocation, staging-promotion and release gates remain open.

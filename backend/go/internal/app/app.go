@@ -76,7 +76,7 @@ func Run(args []string) int {
 	var failures auth.RecoveryFailures
 	var reports <-chan time.Time
 	var ready httpserver.Readiness
-	var routes httpserver.RouteRegistrar
+	var routes []httpserver.RouteRegistrar
 	if cfg.Container {
 		control, err := database.OpenLocal(context.Background(), "control", cfg.Container)
 		if err != nil {
@@ -112,11 +112,18 @@ func Run(args []string) int {
 				logger.Error("signing configuration failed")
 				return 1
 			}
-			routes, err = auth.New(&failures, auth.Policy(cfg.Verification), auth.RecoveryPolicy(cfg.Recovery), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
+			validate := validation.New()
+			authModule, err := auth.NewModule(&failures, auth.Policy(cfg.Verification), auth.RecoveryPolicy(cfg.Recovery), logger, pool, identity.Accounts{Pool: control}, validate, cfg.JWT.Active, keys)
 			if err != nil {
 				logger.Error("auth initialization failed")
 				return 1
 			}
+			profiles, err := identity.NewProfiles(control, logger, validate, authModule.Protect)
+			if err != nil {
+				logger.Error("identity profile initialization failed")
+				return 1
+			}
+			routes = []httpserver.RouteRegistrar{authModule.Routes(), profiles}
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
 			defer failures.Flush(logger)
@@ -126,7 +133,7 @@ func Run(args []string) int {
 	}
 	handler := httpserver.NewWithPanicObserver(ready, func(ctx context.Context) {
 		logger.Error("HTTP handler panic", "request_id", httpserver.RequestID(ctx))
-	}, routes)
+	}, routes...)
 	srv := &http.Server{Addr: cfg.HTTP.Address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -2,12 +2,18 @@ package identity
 
 import (
 	"context"
+	"log/slog"
+	"net/http"
 	"time"
 
+	transport "github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity/internal/adapters/http"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity/internal/adapters/postgres"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity/internal/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity/internal/domain"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/identifier"
+	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -42,4 +48,13 @@ func (a Accounts) ActivePublicID(ctx context.Context, id uuid.UUID) (string, err
 		return "", apperror.ErrUnauthenticated
 	}
 	return u.PublicID, nil
+}
+
+func NewProfiles(pool *pgxpool.Pool, logger *slog.Logger, validate *validator.Validate, protect func(http.Handler) http.Handler) (httpserver.RouteRegistrar, error) {
+	if pool == nil || logger == nil || validate == nil || protect == nil {
+		return nil, apperror.ErrInternal
+	}
+	service := application.ProfileService{Store: postgres.ProfileStore{Pool: pool}}
+	handler := &transport.ProfileHandler{Logger: logger, Service: service, Validate: validate}
+	return handler.Routes(protect), nil
 }

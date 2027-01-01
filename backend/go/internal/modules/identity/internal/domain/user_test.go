@@ -19,7 +19,8 @@ func TestNewUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ValidUserID(user.ID) || user.ID.Version() != 7 || user.PublicID != publicID || user.Status != AccountActive || user.CreatedAt != now.UTC() || user.UpdatedAt != user.CreatedAt {
+	if !ValidUserID(user.ID) || user.ID.Version() != 7 || user.PublicID != publicID || user.Status != AccountActive ||
+		user.DisplayName != nil || user.ProfileVersion != 1 || user.CreatedAt != now.UTC() || user.UpdatedAt != user.CreatedAt {
 		t.Fatal("invalid initial user")
 	}
 	if _, err := NewUser("invalid", now); !errors.Is(err, ErrInvalidIdentity) {

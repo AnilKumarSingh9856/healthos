@@ -23,6 +23,8 @@ if not __debug__ or not os.environ.get("COMPOSE_PROJECT_NAME", "").startswith("h
 
 spec = yaml.safe_load((Path(__file__).resolve().parents[1] / "contracts/openapi/auth.yaml").read_text())
 validate(spec)
+identity_spec = yaml.safe_load((Path(__file__).resolve().parents[1] / "contracts/openapi/identity.yaml").read_text())
+validate(identity_spec)
 for operation in spec["paths"].values():
     if "post" in operation:
         properties = operation["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
@@ -31,6 +33,7 @@ for operation in spec["paths"].values():
                 assert properties[field]["writeOnly"] is True
 port = int(subprocess.check_output(["docker", "compose", "port", "api", "8080"]).split(b":")[-1])
 register, login, me = "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/me"
+profile = "/api/v1/me/profile"
 email = "Synthetic@Example.test"
 password = "synthetic test password"
 account = {"email": email, "password": password}
@@ -51,12 +54,14 @@ def sql_fails(statement, expected):
     assert result.returncode != 0 and expected in result.stdout, result.stdout
 
 
-def call(path, expected, data=None, bearer=None):
+def call(path, expected, data=None, bearer=None, method=None, extra_headers=None):
     conn = HTTPConnection("127.0.0.1", port, timeout=10)
-    method = "GET" if path == me else "POST"
+    method = method or ("GET" if path in (me, profile) else "POST")
     headers = {"Content-Type": "application/json"}
     if bearer:
         headers["Authorization"] = bearer
+    if extra_headers:
+        headers.update(extra_headers)
     conn.request(method, path, json.dumps(data) if data else None, headers)
     response = conn.getresponse()
     raw = response.read()
@@ -64,7 +69,9 @@ def call(path, expected, data=None, bearer=None):
     assert response.status in (expected if isinstance(expected, tuple) else (expected,)), (path, response.status, expected)
     assert response.headers["Cache-Control"] == "no-store"
     assert password.encode() not in raw and b"password_hash" not in raw
-    schema = spec["paths"][path][method.lower()]["responses"][str(response.status)]["content"]["application/json"]["schema"]
+    contract_path = path.split("?", 1)[0]
+    contract = identity_spec if contract_path == profile else spec
+    schema = contract["paths"][contract_path][method.lower()]["responses"][str(response.status)]["content"]["application/json"]["schema"]
     result = json.loads(raw)
     assert OAS30Validator(schema).is_valid(result), (path, expected, "schema")
     return result
@@ -228,6 +235,20 @@ claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
 assert type(claims["credential_version"]) is int and claims["credential_version"] == 1
 auth = "Bearer " + token
 assert call(me, 200, bearer=auth)["data"]["email"] == email.lower()
+assert call(profile, 401, bearer="Bearer malformed")["error_code"] == "unauthenticated"
+initial_profile = call(profile, 200, bearer=auth)["data"]
+assert initial_profile == {"display_name": None, "version": 1}
+updated_profile = call(profile, 200, {"display_name": "  Synthetic Profile  ", "version": 1},
+                       bearer=auth, method="PATCH")["data"]
+assert updated_profile == {"display_name": "Synthetic Profile", "version": 2}
+assert call(profile, 409, {"display_name": "Stale", "version": 1},
+            bearer=auth, method="PATCH")["error_code"] == "conflict"
+assert call(profile, 400, {"display_name": "", "version": 2},
+            bearer=auth, method="PATCH")["error_code"] == "invalid_request"
+assert call(profile, 200, {"display_name": None, "version": 2},
+            bearer=auth, method="PATCH")["data"] == {"display_name": None, "version": 3}
+assert call(me, 200, bearer=auth)["data"]["email"] == email.lower()
+assert sql("SELECT profile_version=3 AND (SELECT credential_version=1 FROM auth.credentials WHERE email_normalized='synthetic@example.test') FROM identity.users WHERE id=(SELECT user_id FROM auth.credentials WHERE email_normalized='synthetic@example.test')") == "t"
 sql_fails(
     "UPDATE auth.credentials SET credential_version=0 WHERE email_normalized='synthetic@example.test'",
     "credentials_credential_version_positive",
@@ -395,6 +416,7 @@ for state in ("suspended", "closed", "pending"):
     sql(f"UPDATE identity.users SET status='{state}' WHERE id IN (SELECT user_id FROM auth.credentials WHERE email_verified_at IS NOT NULL)")
     assert call(login, 401, dict(account, password=recovery_password)) == wrong
     call(me, 401, bearer=auth)
+    call(profile, 401, bearer=auth)
     assert call(register, 202, address) == first and messages(email) == sent
 
 retry = "retry@example.test"
@@ -475,6 +497,9 @@ state = ("SELECT status,email_verified_at,credential_version FROM identity.users
          "JOIN auth.credentials a ON a.user_id=u.id WHERE a.email_normalized='rollback@example.test'")
 original = sql(state)
 assert original.endswith("|1")
+assert call(profile, 200, bearer=old_bearer)["data"] == {"display_name": None, "version": 1}
+assert call(profile, 200, {"display_name": "Before reset", "version": 1},
+            bearer=old_bearer, method="PATCH")["data"] == {"display_name": "Before reset", "version": 2}
 assert call(forgot, 202, {"email": rollback}) == unknown_recovery
 sql("UPDATE auth.password_recovery_challenges SET created_at=now()-interval '61 seconds' "
     "WHERE user_id=(SELECT user_id FROM auth.credentials WHERE email_normalized='rollback@example.test')")
@@ -486,14 +511,24 @@ assert call(reset, 400, {"token": siblings[0], "password": password}) == invalid
 assert sql(state) == original.replace("active", "suspended")
 sql("UPDATE identity.users SET status='active' WHERE id=(SELECT user_id FROM auth.credentials WHERE email_normalized='rollback@example.test')")
 choices = ["synthetic first replacement", "synthetic second replacement"]
-with ThreadPoolExecutor(2) as workers:
-    results = list(workers.map(lambda i: call(reset, (200, 400), {
+with ThreadPoolExecutor(3) as workers:
+    reset_futures = [workers.submit(call, reset, (200, 400), {
         "token": siblings[i], "password": choices[i],
-    }), range(2)))
+    }) for i in range(2)]
+    profile_future = workers.submit(
+        call, profile, (200, 401), {"display_name": "During reset", "version": 2},
+        old_bearer, "PATCH",
+    )
+    results = [future.result() for future in reset_futures]
+    profile_race = profile_future.result()
 assert results.count(invalid_recovery) == 1
 winner = 1 - results.index(invalid_recovery)
 assert results[winner]["success"] and results[winner]["data"] is None
 assert sql(state) == original[:-1] + "2"
+if profile_race["success"]:
+    assert profile_race["data"] == {"display_name": "During reset", "version": 3}
+else:
+    assert profile_race["error_code"] == "unauthenticated"
 for link in siblings:
     assert call(reset, 400, {"token": link, "password": password}) == invalid_recovery
 call(me, 401, bearer=old_bearer)
@@ -501,10 +536,59 @@ for rejected in (password, choices[1 - winner]):
     assert call(login, 401, {"email": rollback, "password": rejected}) == wrong
 winner_token = call(login, 200, {"email": rollback, "password": choices[winner]})["data"]["access_token"]
 call(me, 200, bearer="Bearer " + winner_token)
-check_logs(*siblings, *choices, old_bearer.split()[1], winner_token, rollback)
+expected_profile = {"display_name": "During reset", "version": 3} if profile_race["success"] else {
+    "display_name": "Before reset", "version": 2,
+}
+assert call(profile, 200, bearer="Bearer " + winner_token)["data"] == expected_profile
+check_logs("Before reset", "During reset", *siblings, *choices, old_bearer.split()[1], winner_token, rollback)
+
+# Two synthetic users prove that the profile actor cannot be overridden by
+# request fields, query parameters, or arbitrary headers.
+second_id = "01930000-0000-7000-8000-000000000022"
+second_email = "isolation@example.test"
+sql(
+    "INSERT INTO identity.users(id,public_id,status) VALUES('" + second_id + "','usr-0000000000000022','active'); "
+    "INSERT INTO auth.credentials(user_id,email_normalized,password_hash,email_verified_at,credential_version) "
+    "SELECT '" + second_id + "','" + second_email + "',password_hash,email_verified_at,credential_version "
+    "FROM auth.credentials WHERE email_normalized='" + rollback + "'"
+)
+subprocess.run(["docker", "compose", "-f", "compose.yaml", "-f", "rotation.yaml", "up",
+                "--force-recreate", "-d", "--wait", "api"],
+               check=True, stdout=subprocess.DEVNULL)
+port = int(subprocess.check_output(["docker", "compose", "port", "api", "8080"]).split(b":")[-1])
+second_token = call(login, 200, {"email": second_email, "password": choices[winner]})["data"]["access_token"]
+second_auth = "Bearer " + second_token
+first_auth = "Bearer " + winner_token
+first_id = sql("SELECT user_id FROM auth.credentials WHERE email_normalized='" + rollback + "'")
+assert call(profile, 400, {"display_name": "Private Name A", "version": 1, "user_id": second_id},
+            bearer=first_auth, method="PATCH")["error_code"] == "invalid_request"
+assert call(profile + "?user_id=" + second_id, 200, bearer=first_auth, method="GET",
+            extra_headers={"X-User-ID": second_id})["data"] == expected_profile
+first_profile_version = expected_profile["version"]
+assert call(profile, 200, {"display_name": "Private Name A", "version": first_profile_version},
+            bearer=first_auth, method="PATCH")["data"] == {
+                "display_name": "Private Name A", "version": first_profile_version + 1,
+            }
+assert call(profile, 200, bearer=second_auth)["data"] == {"display_name": None, "version": 1}
+assert call(profile, 200, {"display_name": "Private Name B", "version": 1},
+            bearer=second_auth, method="PATCH")["data"] == {"display_name": "Private Name B", "version": 2}
+assert call(profile, 200, bearer=first_auth)["data"] == {
+    "display_name": "Private Name A", "version": first_profile_version + 1,
+}
+assert sql(
+    "SELECT (SELECT profile_version=" + str(first_profile_version + 1) + " FROM identity.users WHERE id='" + first_id + "') "
+    "AND (SELECT profile_version=2 FROM identity.users WHERE id='" + second_id + "')"
+) == "t"
+assert sql(
+    "SELECT bool_and(credential_version=2) FROM auth.credentials WHERE user_id IN ('" + first_id + "','" + second_id + "')"
+) == "t"
+call(me, 200, bearer=first_auth)
+call(me, 200, bearer=second_auth)
+check_logs("Private Name A", "Private Name B", second_email, second_token, winner_token)
 
 subprocess.run(["docker", "compose", "stop", "postgres"], check=True, stdout=subprocess.DEVNULL)
 call(me, 503, bearer=auth)
+call(profile, 503, bearer=first_auth)
 assert call(forgot, 503, address)["error_code"] == "dependency_unavailable"
 assert call(reset, 503, {"token": "invalid", "password": password})["error_code"] == "dependency_unavailable"
 print("Email-first activation, replay, race, rollback, limits, delivery, eligibility, rotation and contract checks passed.")

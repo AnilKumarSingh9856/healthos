@@ -4,6 +4,8 @@ export HEALTHOS_GID := $(shell id -g)
 .PHONY: lint check dev stop logs status build db-secrets db-up db-init db-verify db-check-existing auth-maintenance
 lint:
 	cd backend/go && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+	cd backend/go && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --build-tags authfixture ./internal/modules/auth/internal/adapters/postgres
+	cd backend/go && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --build-tags identityfixture ./internal/modules/identity/internal/adapters/postgres
 
 check:
 	cd backend/go && files=$$(gofmt -l cmd internal tests) && { test -z "$$files" || { echo "$$files"; exit 1; }; }

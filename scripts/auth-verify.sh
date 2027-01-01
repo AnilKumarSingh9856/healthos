@@ -25,12 +25,15 @@ case "${1:-fresh}" in
     make db-init
     docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
 SELECT 1 / (to_regclass('auth.credentials') IS NULL)::int;
-INSERT INTO identity.users(id,public_id,status) VALUES ('10000000-0000-4000-8000-000000000001','usr-0000000000000001','active');
+INSERT INTO identity.users(id,public_id,status,created_at,updated_at)
+VALUES ('10000000-0000-4000-8000-000000000001','usr-0000000000000001','active',
+        '2020-01-02T03:04:05Z','2020-02-03T04:05:06Z');
 SQL
     cp "$root/infrastructure/postgres/migrate.sh" infrastructure/postgres/
     mv "$auth/0014_email_registration.up.sql" .
     mv "$auth/0015_credential_version.up.sql" .
     mv "$auth/0016_password_recovery.up.sql" .
+    mv "$identity/0017_identity_profile.up.sql" .
     make db-init
     docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO auth.credentials(user_id,email_normalized,password_hash)
@@ -39,15 +42,18 @@ SQL
     mv 0014_email_registration.up.sql "$auth/"
     make db-init
     docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
-INSERT INTO identity.users(id,public_id,status)
-VALUES ('10000000-0000-4000-8000-000000000002','usr-0000000000000002','active');
+    INSERT INTO identity.users(id,public_id,status,created_at,updated_at)
+    VALUES ('01930000-0000-7000-8000-000000000002','usr-0000000000000002','suspended',
+            '2021-03-04T05:06:07Z','2021-04-05T06:07:08Z');
 INSERT INTO auth.credentials(user_id,email_normalized,password_hash,email_verified_at)
-VALUES ('10000000-0000-4000-8000-000000000002','verified-legacy@example.test',
+VALUES ('01930000-0000-7000-8000-000000000002','verified-legacy@example.test',
         '$argon2id$v=19$legacy',now());
 SQL
     mv 0015_credential_version.up.sql "$auth/"
     make db-init
     mv 0016_password_recovery.up.sql "$auth/"
+    make db-init
+    mv 0017_identity_profile.up.sql "$identity/"
     make db-init
     ;;
   fresh) ;;
@@ -70,7 +76,26 @@ docker compose run --rm -T db-migrate
 
 if [[ ${1:-fresh} == populated ]]; then
   docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
-SELECT 1 / (count(*)=1)::int FROM identity.users WHERE id='10000000-0000-4000-8000-000000000001' AND public_id='usr-0000000000000001';
+SELECT 1 / (
+    count(*)=2
+    AND bool_and(display_name IS NULL AND profile_version=1)
+    AND bool_or(id='10000000-0000-4000-8000-000000000001'
+                AND public_id='usr-0000000000000001'
+                AND status='active'
+                AND created_at='2020-01-02T03:04:05Z'
+                AND updated_at='2020-02-03T04:05:06Z')
+    AND bool_or(id='01930000-0000-7000-8000-000000000002'
+                AND public_id='usr-0000000000000002'
+                AND status='suspended'
+                AND created_at='2021-03-04T05:06:07Z'
+                AND updated_at='2021-04-05T06:07:08Z')
+    AND (SELECT password_hash='$argon2id$v=19$legacy' AND email_verified_at IS NULL
+         AND credential_version=1 FROM auth.credentials WHERE email_normalized='legacy@example.test')
+    AND (SELECT password_hash='$argon2id$v=19$legacy' AND email_verified_at IS NOT NULL
+         AND credential_version=1 FROM auth.credentials WHERE email_normalized='verified-legacy@example.test')
+)::int
+FROM identity.users
+WHERE id IN ('10000000-0000-4000-8000-000000000001','01930000-0000-7000-8000-000000000002');
 SQL
 fi
 docker compose up --build -d --wait api
@@ -83,8 +108,13 @@ python3 "$root/scripts/verify-health.py" --port "${port##*:}" --readiness 503
 docker compose up -d --wait postgres
 # No published database port or developer DSN. Execute on the disposable
 # server via its Unix socket, using the restricted roles for adapter calls.
-(cd backend/go && CGO_ENABLED=0 GOOS=linux go test -c -tags authfixture -o "$fixture/auth.test" ./internal/modules/auth/internal/adapters/postgres)
+(cd backend/go && go vet -tags authfixture ./internal/modules/auth/internal/adapters/postgres &&
+  go vet -tags identityfixture ./internal/modules/identity/internal/adapters/postgres &&
+  CGO_ENABLED=0 GOOS=linux go test -c -tags authfixture -o "$fixture/auth.test" ./internal/modules/auth/internal/adapters/postgres &&
+  CGO_ENABLED=0 GOOS=linux go test -c -tags identityfixture -o "$fixture/identity.test" ./internal/modules/identity/internal/adapters/postgres)
 docker compose cp auth.test postgres:/tmp/auth.test
+docker compose cp identity.test postgres:/tmp/identity.test
 docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 \
   -c 'CREATE TABLE public.disposable_auth_fixture (id integer)'
 docker compose exec -T -e HEALTHOS_DISPOSABLE_AUTH=yes postgres /tmp/auth.test -test.v -test.count=3 -test.timeout=3m
+docker compose exec -T -e HEALTHOS_DISPOSABLE_IDENTITY=yes postgres /tmp/identity.test -test.v -test.count=3 -test.timeout=3m

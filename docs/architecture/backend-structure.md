@@ -11,9 +11,11 @@ backend/go/
     app/                              startup, wiring, healthcheck, shutdown
     modules/identity/
       identity.go                     account creation and eligibility contract
-      internal/domain/                user model and invariant tests
-      internal/adapters/postgres/     account persistence
-      migrations/                     identity changes from version 0012
+      internal/domain/                user and optional profile rules
+      internal/application/           self-service profile use cases
+      internal/adapters/http/         protected profile transport
+      internal/adapters/postgres/     account and profile persistence
+      migrations/                     Identity schema changes (0012, 0017)
     modules/auth/
       internal/application/           registration, login and current account
       internal/adapters/              HTTP, PostgreSQL, Argon2id and JWT
@@ -24,6 +26,7 @@ backend/go/
     shared/audit/                     optional record metadata
     shared/apperror/                  stable errors
     shared/identifier/                UUIDs and public IDs
+    shared/actor/                     minimal authenticated internal user ID
   migrations/control/                 bootstrap and immutable history
   migrations/tenant/                  bootstrap and isolation fixture
   tests/architecture/                 import rules
@@ -55,7 +58,7 @@ Paths below are relative to `backend/go`.
 | `internal/platform/config` and `validation` | Same paths, typed environment reads and explicit validator construction |
 | `migrations/control/0011_users.up.sql` | Unchanged, followed by `internal/modules/identity/migrations/0012_identity_schema.up.sql` |
 
-The runner merges historical control, Identity and Auth migrations by version using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts all three directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged.
+The runner merges historical control, Identity and Auth migrations by version using the same checksum ledger and advisory lock. Keep versions unique within the control database. Compose mounts all three directories read-only. Missing module files fail the job. Tenant migration discovery is unchanged. Identity migration 0017 adds optional display-name and profile-version fields and replaces broad `control_app` table permissions with reviewed column-level grants; the `healthos.users` security-invoker view retains its original five columns.
 
 ## Verification for Go changes
 
@@ -64,9 +67,9 @@ Run `make check`, `make lint` and `make db-verify` at the root. Run `go mod veri
 
 ## Authentication verification
 
-Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with synthetic UUIDv4 users, adds unverified and verified legacy credentials before 0015, and checks their version-1 backfill without changing verification state. Both fixtures check migration replay, duplicate version rejection, global ordering, grants, version constraints and stale-token denial, concurrent registration/verification/recovery, resend and replay behavior, recovery enumeration masking, cross-purpose token rejection, challenge constraints and single-use sibling invalidation, durable IP limits across API recreation, local delivery failure, bounded maintenance, mounted key rotation, denial after status changes, disconnect and permission-loss rollback, response schemas, protected-request fail-closed behavior and health with PostgreSQL stopped. Every `/me` request performs authoritative Auth credential-version and Identity eligibility checks; it does not use a stale cache.
+Run both disposable suites in the [local guide](../../README.md#verification). The populated fixture starts at 0012 with synthetic UUIDv4 users, adds a UUIDv7 user plus unverified and verified legacy credentials before the later Identity profile migration, and checks preservation of account status/timestamps and version-1 defaults. Both fixtures check migration replay, duplicate version rejection, global ordering, grants, version constraints and stale-token denial, profile defaults and constraints, column grants and compatibility-view shape, concurrent registration/verification/recovery/profile updates, resend and replay behavior, recovery enumeration masking, cross-purpose token rejection, challenge constraints and single-use sibling invalidation, durable IP limits across API recreation, local delivery failure, bounded maintenance, mounted key rotation, denial after status changes, disconnect and permission-loss rollback, response schemas, protected-request fail-closed behavior and health with PostgreSQL stopped. Profile GET/PATCH use the validated Auth actor; `/api/v1/me` remains unchanged and does not retrieve profile fields.
 
-The wrapper compiles the `authfixture` Go tests and runs them through the disposable server's Unix socket after the live HTTP checks. Admin connections seed synthetic rows, hold locks, observe waits, inject failures and terminate a blocked fixture connection before commit. Adapter operations run under the application roles. Test barriers exercise both reservation/reset orders, a login paused after its credential read, maintenance during sibling consumption, and contention at the IP cap. A missing fixture marker fails the suite. A pre-commit disconnect proves rollback only for that case. No deterministic lost-COMMIT-acknowledgment simulation is included.
+The wrapper vets and compiles the `authfixture` and `identityfixture` Go tests, then runs each fixture three times through the disposable server's Unix socket after the live HTTP checks. Admin connections seed synthetic rows, hold locks, observe waits, inject failures and terminate a blocked fixture connection before commit. Adapter operations run under the application roles. Test barriers exercise reservation/reset ordering, profile compare-and-swap and suspension ordering, login paused after its credential read, maintenance during sibling consumption, and contention at the IP cap. A missing fixture marker fails each suite. A pre-commit disconnect proves rollback only for that case. No deterministic lost-COMMIT-acknowledgment simulation is included.
 
 For a local hash benchmark after building the development image and preparing its secrets, compile the test binary for the same Linux architecture and mount it into the API service. Run from the repository root on Linux.
 

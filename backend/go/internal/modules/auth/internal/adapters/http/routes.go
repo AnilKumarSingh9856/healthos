@@ -20,6 +20,7 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/platform/httpserver/response"
+	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/actor"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
@@ -261,8 +262,13 @@ func (h *Handler) authenticate(next http.Handler) http.Handler {
 			_ = response.WriteError(w, r, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), subjectKey{}, account)))
+		ctx := actor.WithAuthenticated(r.Context(), actor.Actor{UserID: account.UserID})
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, subjectKey{}, account)))
 	})
+}
+
+func (h *Handler) Protect(next http.Handler) http.Handler {
+	return deadline(h.authenticate(next))
 }
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {

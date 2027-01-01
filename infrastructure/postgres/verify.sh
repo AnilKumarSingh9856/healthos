@@ -33,6 +33,12 @@ echo "Synthetic RLS and transaction rollback checks completed."
 
 assert_denied control_app healthos_control "UPDATE identity.users SET status = 'closed';"
 assert_denied control_app healthos_control "UPDATE healthos.users SET public_id = 'usr-0000000000000000';"
+assert_denied control_app healthos_control "UPDATE identity.users SET id=id;"
+assert_denied control_app healthos_control "UPDATE identity.users SET public_id=public_id;"
+assert_denied control_app healthos_control "UPDATE identity.users SET created_at=created_at;"
+assert_denied control_app healthos_control "DELETE FROM identity.users;"
+assert_denied control_app healthos_control "INSERT INTO identity.users(id,public_id,status,display_name) VALUES ('01930000-0000-7000-8000-000000000010','usr-0123456789abcdeg','active','forbidden');"
+assert_denied control_app healthos_control "INSERT INTO identity.users(id,public_id,status,profile_version) VALUES ('01930000-0000-7000-8000-000000000011','usr-1123456789abcdef','active',2);"
 db_psql control_app healthos_control control_app <<'SQL'
 BEGIN;
 DO $$
@@ -41,10 +47,45 @@ BEGIN
                AND has_schema_privilege(current_user, oid, 'USAGE')) THEN
         RAISE EXCEPTION 'unexpected archive access';
     END IF;
+    IF has_table_privilege(current_user, 'identity.users', 'SELECT')
+       OR has_table_privilege(current_user, 'identity.users', 'INSERT')
+       OR has_table_privilege(current_user, 'identity.users', 'UPDATE')
+       OR has_table_privilege(current_user, 'identity.users', 'DELETE') THEN
+        RAISE EXCEPTION 'unexpected table-level Identity privilege';
+    END IF;
+    IF NOT has_column_privilege(current_user, 'identity.users', 'display_name', 'SELECT')
+       OR NOT has_column_privilege(current_user, 'identity.users', 'profile_version', 'SELECT')
+       OR NOT has_column_privilege(current_user, 'identity.users', 'updated_at', 'UPDATE')
+       OR has_column_privilege(current_user, 'identity.users', 'status', 'UPDATE')
+       OR has_column_privilege(current_user, 'identity.users', 'id', 'UPDATE')
+       OR has_column_privilege(current_user, 'identity.users', 'display_name', 'INSERT')
+       OR has_column_privilege(current_user, 'identity.users', 'profile_version', 'INSERT') THEN
+        RAISE EXCEPTION 'unexpected column-level Identity privilege';
+    END IF;
+    IF EXISTS (
+        SELECT FROM information_schema.columns
+        WHERE table_schema='healthos' AND table_name='users'
+          AND column_name IN ('display_name','profile_version')
+    ) OR (SELECT count(*) FROM information_schema.columns
+          WHERE table_schema='healthos' AND table_name='users') <> 5 THEN
+        RAISE EXCEPTION 'compatibility view shape changed';
+    END IF;
     INSERT INTO healthos.users (id, public_id, status)
         VALUES ('01930000-0000-7000-8000-000000000001', 'usr-0123456789abcdef', 'active');
-    IF NOT EXISTS (SELECT FROM identity.users WHERE public_id = 'usr-0123456789abcdef') THEN
-        RAISE EXCEPTION 'legacy insert missing from identity schema';
+    IF NOT EXISTS (
+        SELECT FROM identity.users
+        WHERE public_id='usr-0123456789abcdef' AND display_name IS NULL AND profile_version=1
+    ) THEN
+        RAISE EXCEPTION 'legacy insert missing or profile defaults incorrect';
+    END IF;
+    UPDATE identity.users
+       SET display_name='Synthetic Profile',profile_version=profile_version+1,updated_at=clock_timestamp()
+     WHERE public_id='usr-0123456789abcdef';
+    IF NOT EXISTS (
+        SELECT FROM identity.users
+        WHERE public_id='usr-0123456789abcdef' AND display_name='Synthetic Profile' AND profile_version=2
+    ) THEN
+        RAISE EXCEPTION 'column-scoped profile update failed';
     END IF;
     BEGIN
         INSERT INTO identity.users (id, public_id, status)
@@ -56,6 +97,40 @@ BEGIN
         INSERT INTO identity.users (id, public_id, status)
             VALUES ('01930000-0000-7000-8000-000000000003', 'invalid', 'pending');
         RAISE EXCEPTION 'invalid public ID accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
+ROLLBACK;
+SQL
+db_psql control_app healthos_control control_app <<'SQL'
+BEGIN;
+INSERT INTO identity.users(id,public_id,status)
+VALUES ('01930000-0000-7000-8000-000000000012','usr-2123456789abcdef','active');
+DO $$
+BEGIN
+    UPDATE identity.users SET display_name=repeat(U&'\+01F600',100) WHERE id='01930000-0000-7000-8000-000000000012';
+    IF NOT EXISTS (SELECT FROM identity.users WHERE id='01930000-0000-7000-8000-000000000012'
+                   AND char_length(display_name)=100 AND octet_length(display_name)=400) THEN
+        RAISE EXCEPTION '400-byte display name rejected';
+    END IF;
+    BEGIN
+        UPDATE identity.users SET display_name='' WHERE id='01930000-0000-7000-8000-000000000012';
+        RAISE EXCEPTION 'empty display name accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE identity.users SET display_name=repeat('a',101) WHERE id='01930000-0000-7000-8000-000000000012';
+        RAISE EXCEPTION 'overlong display name accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE identity.users SET display_name=' padded ' WHERE id='01930000-0000-7000-8000-000000000012';
+        RAISE EXCEPTION 'ASCII-padded display name accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE identity.users SET profile_version=0 WHERE id='01930000-0000-7000-8000-000000000012';
+        RAISE EXCEPTION 'non-positive profile version accepted';
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
@@ -80,8 +155,12 @@ assert_denied auth_app healthos_control "UPDATE auth.password_recovery_ip_bucket
 assert_denied auth_app healthos_control "UPDATE auth.password_recovery_ip_buckets SET peer_ip=peer_ip"
 assert_denied auth_app postgres 'SELECT 1'
 assert_denied auth_app healthos_control 'SELECT status FROM identity.users'
+assert_denied auth_app healthos_control 'SELECT display_name FROM identity.users'
+assert_denied auth_app healthos_control 'SELECT profile_version FROM identity.users'
 assert_denied auth_app healthos_control 'SELECT * FROM healthos.users'
 assert_denied auth_app healthos_control 'BEGIN; DELETE FROM identity.users; ROLLBACK'
+assert_denied auth_app healthos_control "BEGIN; UPDATE identity.users SET display_name='forbidden'; ROLLBACK"
+assert_denied auth_app healthos_control "BEGIN; UPDATE identity.users SET profile_version=profile_version; ROLLBACK"
 assert_denied auth_app healthos_control "BEGIN; UPDATE identity.users SET status='active'; ROLLBACK"
 assert_denied auth_app healthos_control 'BEGIN; INSERT INTO identity.users(created_at) VALUES(now()); ROLLBACK'
 assert_denied control_app healthos_control 'SELECT email_normalized FROM auth.credentials'

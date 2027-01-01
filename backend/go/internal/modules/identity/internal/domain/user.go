@@ -21,9 +21,11 @@ const (
 )
 
 type User struct {
-	ID       uuid.UUID
-	PublicID string
-	Status   AccountStatus
+	ID             uuid.UUID
+	PublicID       string
+	Status         AccountStatus
+	DisplayName    *string
+	ProfileVersion int64
 	audit.Timestamps
 }
 
@@ -36,10 +38,11 @@ func NewUser(publicID string, now time.Time) (User, error) {
 		return User{}, err
 	}
 	return User{
-		ID:         id,
-		PublicID:   publicID,
-		Status:     AccountActive,
-		Timestamps: audit.NewTimestamps(now),
+		ID:             id,
+		PublicID:       publicID,
+		Status:         AccountActive,
+		ProfileVersion: 1,
+		Timestamps:     audit.NewTimestamps(now),
 	}, nil
 }
 

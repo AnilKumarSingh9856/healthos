@@ -1,0 +1,170 @@
+openapi: 3.0.3
+info:
+  title: HealthOS development Identity profile API
+  version: 1.0.0
+  description: |
+    Optional personal display names are owned by Identity and visible only to the
+    authenticated account. Names are NFC-normalized, trimmed using Unicode
+    whitespace rules, limited to 100 code points and 400 UTF-8 bytes, and reject
+    control and unsafe directional formatting characters. PATCH uses optimistic
+    concurrency: the version must match the current profile version. Protected
+    requests also require a current Auth credential_version; old or stale tokens
+    receive the unauthenticated response and require re-login.
+servers:
+  - url: /
+    description: Current origin
+security: []
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Error: &errorSchema
+      type: object
+      additionalProperties: false
+      required: [success, message, error_code]
+      properties:
+        success: {type: boolean, enum: [false]}
+        message: {type: string, minLength: 1}
+        error_code:
+          type: string
+          enum: [invalid_request, unauthenticated, method_not_allowed, conflict, dependency_unavailable, request_timeout, internal_error, payload_too_large]
+paths:
+  /api/v1/me/profile:
+    get:
+      operationId: getOwnProfile
+      security: [{bearer: []}]
+      summary: Retrieve the authenticated account's optional personal display name
+      responses:
+        '200':
+          description: Current profile
+          headers: &noStoreHeaders
+            Cache-Control:
+              required: true
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  message: {type: string, minLength: 1}
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [display_name, version]
+                    properties:
+                      display_name: {type: string, nullable: true}
+                      version: {type: integer, format: int64, minimum: 1}
+                    example: {display_name: null, version: 1}
+        '401': &unauthenticated
+          description: Unauthenticated account or invalid/stale bearer token
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, enum: [no-store]}
+            WWW-Authenticate:
+              schema: {type: string, enum: [Bearer]}
+          content:
+            application/json:
+              schema: *errorSchema
+        '500': &error
+          description: Safe application error
+          headers: *noStoreHeaders
+          content:
+            application/json:
+              schema: *errorSchema
+        '503': *error
+        '504': *error
+        '405': &methodNotAllowed
+          description: Unsupported method
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, enum: [no-store]}
+            Allow:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: *errorSchema
+    patch:
+      operationId: updateOwnProfile
+      security: [{bearer: []}]
+      summary: Set or clear the authenticated account's personal display name
+      description: |
+        Both properties are required. Set display_name to null to clear it.
+        The supplied version must equal the current version. A successful
+        mutation increments it; a no-op preserves it and updated_at. Stale
+        versions return 409 conflict even when the submitted value equals the
+        stored value. JavaScript clients must avoid lossy number conversion for
+        large int64 versions; the response and request represent this value as
+        a JSON integer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name, version]
+              properties:
+                display_name:
+                  type: string
+                  nullable: true
+                  minLength: 1
+                  maxLength: 100
+                  x-maxBytes: 400
+                  description: Optional personal name; Unicode whitespace is trimmed and text is normalized to NFC.
+                version: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+            examples:
+              setName:
+                summary: Set a personal display name
+                value: {display_name: "Anil Kumar Singh", version: 1}
+              clearName:
+                summary: Clear the optional display name
+                value: {display_name: null, version: 2}
+      responses:
+        '200':
+          description: Current profile after the request
+          headers: *noStoreHeaders
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  message: {type: string, minLength: 1}
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [display_name, version]
+                    properties:
+                      display_name: {type: string, nullable: true}
+                      version: {type: integer, format: int64, minimum: 1}
+                    example: {display_name: "Anil Kumar Singh", version: 2}
+        '400':
+          description: Malformed JSON or invalid profile input
+          headers: *noStoreHeaders
+          content:
+            application/json:
+              schema: *errorSchema
+        '401': *unauthenticated
+        '409':
+          description: Profile version is stale
+          headers: *noStoreHeaders
+          content:
+            application/json:
+              schema: *errorSchema
+        '413':
+          description: Request body exceeds 4096 bytes
+          headers: *noStoreHeaders
+          content:
+            application/json:
+              schema: *errorSchema
+        '500': *error
+        '503': *error
+        '504': *error
+        '405': *methodNotAllowed
