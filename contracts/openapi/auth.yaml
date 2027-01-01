@@ -43,7 +43,7 @@ paths:
                   message: *message
                   error_code:
                     type: string
-                    enum: [invalid_request, invalid_verification, unauthenticated, payload_too_large, rate_limited, dependency_unavailable, request_timeout, internal_error]
+                    enum: [invalid_request, invalid_verification, invalid_recovery, unauthenticated, payload_too_large, rate_limited, dependency_unavailable, request_timeout, internal_error]
         '413': *error
         '429': *error
         '500': *error
@@ -55,9 +55,89 @@ paths:
       responses:
         '200':
           description: Verification form
+          headers: &pageHeaders
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+            Referrer-Policy: {schema: {type: string, enum: [no-referrer]}}
+            X-Frame-Options: {schema: {type: string, enum: [DENY]}}
+            X-Content-Type-Options: {schema: {type: string, enum: [nosniff]}}
           content:
             text/html:
               schema: {type: string}
+  /reset-password:
+    get:
+      description: Static recovery confirmation form. The secret is kept in the URL fragment and submitted only after the user chooses a new password. GET never consumes a challenge or changes credentials.
+      responses:
+        '200':
+          description: Recovery form
+          headers: *pageHeaders
+          content:
+            text/html:
+              schema: {type: string}
+  /api/v1/auth/forgot-password:
+    post:
+      description: Reserves recovery delivery only for eligible verified and active accounts. All syntactically valid requests receive the same generic 202 response after IP admission, including internal lookup, reservation, or delivery failures. Timing is not guaranteed equivalent. Durable policy permits at most five reservations per account per rolling hour and one per 60 seconds; persistent IP limits may return 429.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: string, format: email, maxLength: 254, description: ASCII after trimming. Case insensitive.}
+      responses:
+        '202':
+          description: Generic response that does not confirm account eligibility
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: *yes
+                  message: {type: string, enum: ["If recovery is available, instructions will be sent."]}
+                  data: {type: object, nullable: true, enum: [null]}
+        '400': *error
+        '413': *error
+        '429': *error
+        '500': *error
+        '503': *error
+        '504': *error
+  /api/v1/auth/reset-password:
+    post:
+      description: Replaces the password hash, increments credential_version, consumes the presented challenge and invalidates outstanding sibling recovery challenges atomically. Invalid, expired, used, superseded or ineligible recovery challenges return the same invalid_recovery error. No automatic login; authenticate separately with the new password. Password reset never verifies or reactivates an account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: {type: string, writeOnly: true, pattern: '^[A-Za-z0-9_-]{43}$', description: "Canonical unpadded base64url encoding of 32 random bytes."}
+                password: {type: string, minLength: 15, maxLength: 1024, x-maxBytes: 1024, writeOnly: true, description: Maximum 1024 UTF-8 bytes.}
+      responses:
+        '200':
+          description: Password changed; log in separately
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, message, data]
+                properties:
+                  success: *yes
+                  message: {type: string, enum: ["Password reset successful. Log in with your new password."]}
+                  data: {type: object, nullable: true, enum: [null]}
+        '400': *error
+        '413': *error
+        '429': *error
+        '500': *error
+        '503': *error
+        '504': *error
   /api/v1/auth/verify-email:
     post:
       description: Establish a password and consume the link. Invalid or expired links return 400 invalid_verification.

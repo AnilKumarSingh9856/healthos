@@ -16,13 +16,22 @@ import (
 )
 
 type Policy = application.Policy
+type RecoveryPolicy = application.RecoveryPolicy
 
-func New(policy Policy, logger *slog.Logger, pool *pgxpool.Pool, accounts identity.Accounts, v *validator.Validate, active string, keys map[string][]byte) (httpserver.RouteRegistrar, error) {
+func New(policy Policy, recovery RecoveryPolicy, logger *slog.Logger, pool *pgxpool.Pool, accounts identity.Accounts, v *validator.Validate, active string, keys map[string][]byte) (httpserver.RouteRegistrar, error) {
 	signer, err := token.New(active, keys)
 	if err != nil {
 		return nil, err
 	}
-	svc := application.Service{Policy: policy, Delivery: mailbox.Local{Directory: "/mailbox"}, Store: postgres.Store{Pool: pool}, Accounts: accounts, Passwords: password.New(), Tokens: signer}
+	passwords, err := password.New()
+	if err != nil {
+		return nil, err
+	}
+	delivery := mailbox.Local{Directory: "/mailbox"}
+	svc := application.Service{
+		Policy: policy, Delivery: delivery, RecoveryPolicy: recovery, RecoveryDelivery: delivery,
+		Store: postgres.Store{Pool: pool}, Accounts: accounts, Passwords: passwords, Tokens: signer,
+	}
 	h := &transport.Handler{Logger: logger, Service: svc, Signer: signer, Validate: v}
 	return h.Routes, nil
 }

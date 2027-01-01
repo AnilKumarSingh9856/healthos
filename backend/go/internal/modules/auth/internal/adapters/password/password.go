@@ -21,21 +21,31 @@ type Hasher struct {
 	dummy string
 }
 
-func New() *Hasher {
+func New() (*Hasher, error) {
 	h := &Hasher{slots: make(chan struct{}, 2)}
-	h.dummy = encode(rand.Text())
-	return h
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, err
+	}
+	dummy, err := encode(string(seed))
+	if err != nil {
+		return nil, err
+	}
+	h.dummy = dummy
+	return h, nil
 }
 
 func derive(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 1, 32)
 }
 
-func encode(password string) string {
+func encode(password string) (string, error) {
 	salt := make([]byte, 16)
-	rand.Read(salt)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
 	b := base64.RawStdEncoding
-	return profile + b.EncodeToString(salt) + "$" + b.EncodeToString(derive(password, salt))
+	return profile + b.EncodeToString(salt) + "$" + b.EncodeToString(derive(password, salt)), nil
 }
 
 func (h *Hasher) acquire(ctx context.Context, p string) error {
@@ -58,7 +68,10 @@ func (h *Hasher) Hash(ctx context.Context, p string) (string, error) {
 		return "", err
 	}
 	defer func() { <-h.slots }()
-	hash := encode(p)
+	hash, err := encode(p)
+	if err != nil {
+		return "", apperror.Wrap(err, apperror.CodeInternal)
+	}
 	return hash, ctx.Err()
 }
 

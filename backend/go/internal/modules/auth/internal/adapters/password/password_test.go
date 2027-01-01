@@ -10,8 +10,17 @@ import (
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 )
 
+func newTestHasher(t *testing.T) *Hasher {
+	t.Helper()
+	h, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 func TestPassword(t *testing.T) {
-	h := New()
+	h := newTestHasher(t)
 	p := "synthetic phrase only"
 	x, err := h.Hash(t.Context(), p)
 	y, err2 := h.Hash(t.Context(), p)
@@ -34,7 +43,10 @@ func TestPassword(t *testing.T) {
 }
 
 func BenchmarkPassword(b *testing.B) {
-	h := New()
+	h, err := New()
+	if err != nil {
+		b.Fatal(err)
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := h.Hash(b.Context(), "synthetic phrase only"); err != nil {
@@ -44,7 +56,7 @@ func BenchmarkPassword(b *testing.B) {
 }
 
 func TestIntegrityAndCancellation(t *testing.T) {
-	h := New()
+	h := newTestHasher(t)
 	for _, s := range []string{"bad", profile + strings.Repeat("!", 22) + "$" + strings.Repeat("x", 43)} {
 		err := h.Verify(t.Context(), "synthetic", s)
 		if !errors.Is(err, ErrIntegrity) || !errors.Is(err, apperror.ErrUnauthenticated) {
@@ -59,7 +71,7 @@ func TestIntegrityAndCancellation(t *testing.T) {
 }
 
 func TestConcurrentHashCancellation(t *testing.T) {
-	h := New()
+	h := newTestHasher(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 2)

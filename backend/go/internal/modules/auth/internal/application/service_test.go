@@ -3,6 +3,8 @@ package application
 import (
 	"context"
 	"errors"
+	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,40 +22,62 @@ type testStore struct {
 	credentialReads   int
 	accountReads      int
 	onPasswordChecked func()
+	verifiedUser      uuid.UUID
+	verifiedErr       error
+	reserveRecovery   bool
+	reserveErr        error
+	pendingUser       uuid.UUID
+	pendingErr        error
+	resetErr          error
 }
 
-func (s *testStore) Reserve(context.Context, Challenge, Policy) (bool, error) {
-	panic("unexpected Reserve")
+func (*testStore) Reserve(context.Context, Challenge, Policy) (bool, error) {
+	panic("unexpected registration Reserve")
 }
-
-func (s *testStore) Pending(context.Context, [32]byte) (string, error) {
-	panic("unexpected Pending")
+func (*testStore) Pending(context.Context, [32]byte) (string, error) {
+	panic("unexpected registration Pending")
 }
-
-func (s *testStore) Activate(context.Context, string, [32]byte, string) error {
-	panic("unexpected Activate")
+func (*testStore) Activate(context.Context, string, [32]byte, string) error {
+	panic("unexpected registration Activate")
 }
-
 func (s *testStore) Credential(context.Context, string) (Credential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.credentialReads++
 	return s.credential, s.credentialErr
 }
-
 func (s *testStore) AccountCredential(context.Context, uuid.UUID) (string, int64, error) {
 	s.accountReads++
 	return s.email, s.accountVersion, s.accountErr
 }
+func (s *testStore) VerifiedCredential(context.Context, string) (uuid.UUID, error) {
+	return s.verifiedUser, s.verifiedErr
+}
+func (s *testStore) ReserveRecovery(context.Context, RecoveryChallenge, RecoveryPolicy) (bool, error) {
+	return s.reserveRecovery, s.reserveErr
+}
+func (s *testStore) PendingRecovery(context.Context, [32]byte) (uuid.UUID, error) {
+	return s.pendingUser, s.pendingErr
+}
+func (s *testStore) ResetRecovery(context.Context, uuid.UUID, [32]byte, string) error {
+	return s.resetErr
+}
+func (*testStore) TakeRecoveryIP(context.Context, RecoveryEndpoint, netip.Addr) (bool, error) {
+	return true, nil
+}
+func (*testStore) CleanupRecovery(context.Context) (int64, int64, error) {
+	return 0, 0, nil
+}
 
 type testPasswords struct {
-	store *testStore
+	store  *testStore
+	hashes int
 }
 
-func (p testPasswords) Hash(context.Context, string) (string, error) {
-	panic("unexpected Hash")
+func (p *testPasswords) Hash(context.Context, string) (string, error) {
+	p.hashes++
+	return "hash", nil
 }
-
 func (p testPasswords) Verify(context.Context, string, string) error {
 	if p.store.onPasswordChecked != nil {
 		p.store.onPasswordChecked()
@@ -85,9 +109,7 @@ func (i *testIssuer) Issue(id uuid.UUID, version int64) (string, error) {
 
 func TestLoginIssuesVersionFromCredentialSnapshot(t *testing.T) {
 	id := uuid.New()
-	store := &testStore{credential: Credential{
-		UserID: id, PasswordHash: "hash", CredentialVersion: 7,
-	}}
+	store := &testStore{credential: Credential{UserID: id, PasswordHash: "hash", CredentialVersion: 7}}
 	accounts := &testAccounts{publicID: "usr-0123456789abcdef"}
 	issuer := &testIssuer{}
 	checked := make(chan struct{})
@@ -97,7 +119,7 @@ func TestLoginIssuesVersionFromCredentialSnapshot(t *testing.T) {
 		<-continueVerify
 	}
 	service := Service{
-		Store: store, Passwords: testPasswords{store: store},
+		Store: store, Passwords: &testPasswords{store: store},
 		Accounts: accounts, Tokens: issuer,
 	}
 
@@ -157,5 +179,71 @@ func TestAuthenticateValidatesCredentialAndIdentity(t *testing.T) {
 				t.Fatal("queried Identity for a stale credential version")
 			}
 		})
+	}
+}
+
+type testRecoveryDelivery struct {
+	calls  int
+	email  string
+	secret string
+	err    error
+}
+
+func (d *testRecoveryDelivery) SendRecovery(_ context.Context, _ uuid.UUID, email, secret string) error {
+	d.calls++
+	d.email = email
+	d.secret = secret
+	return d.err
+}
+
+func TestForgotPasswordMasksIneligibleAndDeliveryOutcomes(t *testing.T) {
+	id := uuid.New()
+	tests := []struct {
+		name        string
+		verifiedErr error
+		identityErr error
+		reserved    bool
+		deliveryErr error
+		wantError   bool
+		wantSend    int
+	}{
+		{name: "unknown or unverified", verifiedErr: apperror.ErrUnauthenticated},
+		{name: "suspended or closed", identityErr: apperror.ErrUnauthenticated},
+		{name: "account quota suppression"},
+		{name: "delivery failure", reserved: true, deliveryErr: errors.New("delivery failure"), wantError: true, wantSend: 1},
+		{name: "eligible", reserved: true, wantSend: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &testStore{verifiedUser: id, verifiedErr: tt.verifiedErr, reserveRecovery: tt.reserved}
+			delivery := &testRecoveryDelivery{err: tt.deliveryErr}
+			service := Service{
+				Store: store, RecoveryDelivery: delivery,
+				RecoveryPolicy: RecoveryPolicy{PerHour: 5},
+				Accounts:       &testAccounts{publicID: "usr-0123456789abcdef", err: tt.identityErr},
+			}
+			err := service.ForgotPassword(context.Background(), " Person@Example.Test ")
+			if (err != nil) != tt.wantError {
+				t.Fatalf("got %v, wantError %t", err, tt.wantError)
+			}
+			if delivery.calls != tt.wantSend {
+				t.Fatalf("delivery calls %d, want %d", delivery.calls, tt.wantSend)
+			}
+			if delivery.calls == 1 && (delivery.email != "person@example.test" || len(delivery.secret) != 43) {
+				t.Fatal("delivery did not receive normalized email and canonical token")
+			}
+		})
+	}
+}
+
+func TestResetPasswordRejectsBadTokenBeforeHashing(t *testing.T) {
+	store := &testStore{}
+	passwords := &testPasswords{store: store}
+	service := Service{Store: store, Passwords: passwords}
+	if err := service.ResetPassword(context.Background(), strings.Repeat("x", 43), "synthetic password phrase"); !errors.Is(err, apperror.ErrInvalidRecovery) {
+		t.Fatalf("got %v", err)
+	}
+	if passwords.hashes != 0 {
+		t.Fatal("hashed a password for an invalid token")
 	}
 }

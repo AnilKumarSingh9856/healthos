@@ -10,6 +10,7 @@ import os
 import subprocess
 import secrets
 import shutil
+import stat
 
 import yaml
 from openapi_schema_validator import OAS30Validator
@@ -79,18 +80,41 @@ def rotate(previous):
 
 
 verify = "/api/v1/auth/verify-email"
+forgot = "/api/v1/auth/forgot-password"
+reset = "/api/v1/auth/reset-password"
 mailbox = Path(".secrets/mailbox")
+assert stat.S_IMODE(mailbox.stat().st_mode) == 0o700
 address = {"email": email}
 
 
 def messages(recipient):
     links = []
     for message in mailbox.glob("*.txt"):
-        to, link = message.read_text().splitlines()
-        if to == "To: " + recipient.lower():
+        lines = message.read_text().splitlines()
+        if lines[0] == "To: " + recipient.lower() and len(lines) == 2:
+            link = lines[1]
             assert link.startswith("http://127.0.0.1:18080/verify-email#")
             links.append(link.split("#")[1])
     return links
+
+
+def recovery_messages(recipient):
+    links = []
+    for message in mailbox.glob("*.txt"):
+        lines = message.read_text().splitlines()
+        if lines[0] == "To: " + recipient.lower() and lines[1] == "Purpose: Password recovery":
+            assert stat.S_IMODE(message.stat().st_mode) == 0o600
+            link = lines[-1]
+            assert link.startswith("http://127.0.0.1:18080/reset-password#")
+            links.append(link.split("#")[1])
+    return links
+
+
+def recovery_call(path, expected, data):
+    endpoint = "forgot" if path == forgot else "reset"
+    burst = 30 if endpoint == "forgot" else 5
+    sql(f"UPDATE auth.password_recovery_ip_buckets SET tokens={burst},last_refill_at=clock_timestamp() WHERE endpoint='{endpoint}'")
+    return call(path, expected, data)
 
 
 def check_logs(*private):
@@ -216,6 +240,137 @@ auth = "Bearer " + call(login, 200, account)["data"]["access_token"]
 claims = json.loads(base64.urlsafe_b64decode(auth.split()[1].split(".")[1] + "=="))
 assert type(claims["credential_version"]) is int and claims["credential_version"] == 2
 call(me, 200, bearer=auth)
+
+# Forgot responses are generic across unknown addresses, eligible accounts,
+# quota suppression, and local delivery failure.
+unknown_recovery = recovery_call(forgot, 202, {"email": "missing-recovery@example.test"})
+user_id = sql("SELECT user_id FROM auth.credentials WHERE email_normalized='synthetic@example.test'")
+sql_fails(
+    "INSERT INTO auth.password_recovery_challenges(id,user_id,token_hash,expires_at) "
+    "VALUES(gen_random_uuid(),'" + user_id + "',decode(repeat('00',31),'hex'),now()+interval '30 minutes')",
+    "password_recovery_challenges_token_hash_check",
+)
+sql_fails(
+    "INSERT INTO auth.password_recovery_challenges(id,user_id,token_hash,expires_at) "
+    "VALUES(gen_random_uuid(),'" + user_id + "',decode(repeat('00',32),'hex'),now()-interval '1 second')",
+    "password_recovery_challenges_check",
+)
+sql_fails(
+    "INSERT INTO auth.password_recovery_ip_buckets(endpoint,peer_ip,tokens,last_refill_at,last_seen_at) "
+    "VALUES('forgot','192.0.2.1',31,now(),now())",
+    "password_recovery_ip_buckets_tokens_check",
+)
+for state in ("suspended", "closed"):
+    sql(f"UPDATE identity.users SET status='{state}' WHERE id='{user_id}'")
+    assert recovery_call(forgot, 202, address) == unknown_recovery
+    sql("UPDATE identity.users SET status='active' WHERE id='" + user_id + "'")
+    assert sql("SELECT count(*) FROM auth.password_recovery_challenges c JOIN auth.credentials a USING(user_id) WHERE a.email_normalized='synthetic@example.test'") == "0"
+sql("UPDATE auth.credentials SET email_verified_at=NULL WHERE user_id='" + user_id + "'")
+assert recovery_call(forgot, 202, address) == unknown_recovery
+sql("UPDATE auth.credentials SET email_verified_at=now() WHERE user_id='" + user_id + "'")
+assert sql("SELECT count(*) FROM auth.password_recovery_challenges c JOIN auth.credentials a USING(user_id) WHERE a.email_normalized='synthetic@example.test'") == "0"
+mailbox.chmod(0o500)
+try:
+    delivery_failure = recovery_call(forgot, 202, address)
+finally:
+    mailbox.chmod(0o700)
+assert delivery_failure == unknown_recovery
+assert not recovery_messages(email)
+assert sql("SELECT count(*) FROM auth.password_recovery_challenges c JOIN auth.credentials a USING(user_id) WHERE a.email_normalized='synthetic@example.test'") == "1"
+existing_hash = sql("SELECT encode(token_hash,'hex') FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "' LIMIT 1")
+sql_fails(
+    "INSERT INTO auth.password_recovery_challenges(id,user_id,token_hash,expires_at) "
+    "VALUES(gen_random_uuid(),'" + user_id + "',decode('" + existing_hash + "','hex'),now()+interval '30 minutes')",
+    "duplicate key value",
+)
+def age_recovery_challenges():
+    sql(f"UPDATE auth.password_recovery_challenges SET created_at=created_at-interval '61 seconds' WHERE user_id='{user_id}'")
+
+age_recovery_challenges()
+with ThreadPoolExecutor(2) as workers:
+    concurrent_forgot = list(workers.map(lambda _: recovery_call(forgot, 202, address), range(2)))
+assert concurrent_forgot == [unknown_recovery, unknown_recovery]
+recovery_token, = recovery_messages(email)
+assert sql("SELECT count(*) FROM auth.password_recovery_challenges c JOIN auth.credentials a USING(user_id) WHERE a.email_normalized='synthetic@example.test'") == "2"
+assert sql("SELECT encode(token_hash,'hex') FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "' ORDER BY created_at DESC LIMIT 1") == hashlib.sha256(base64.urlsafe_b64decode(recovery_token + "=")).hexdigest()
+assert sql("SELECT expires_at-created_at BETWEEN interval '29 minutes 59 seconds' AND interval '30 minutes 1 second' FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "' ORDER BY created_at DESC LIMIT 1") == "t"
+assert recovery_call(forgot, 202, address) == unknown_recovery
+assert len(recovery_messages(email)) == 1
+age_recovery_challenges()
+recovery_call(forgot, 202, address)
+recovery_tokens = recovery_messages(email)
+assert len(recovery_tokens) == 2
+age_recovery_challenges()
+recovery_call(forgot, 202, address)
+recovery_tokens = recovery_messages(email)
+assert len(recovery_tokens) == 3
+
+conn = HTTPConnection("127.0.0.1", port, timeout=5)
+conn.request("GET", "/reset-password")
+recovery_page = conn.getresponse()
+page_body = recovery_page.read()
+assert recovery_page.status == 200 and recovery_page.headers["Referrer-Policy"] == "no-referrer"
+assert recovery_page.headers["X-Frame-Options"] == "DENY" and recovery_page.headers["X-Content-Type-Options"] == "nosniff"
+assert all(secret.encode() not in page_body for secret in recovery_tokens)
+conn.close()
+
+recovery_password = "new synthetic recovery password"
+bad_password = recovery_call(reset, 400, {"token": recovery_tokens[1], "password": "short"})
+assert bad_password["error_code"] == "invalid_request"
+invalid_recovery = recovery_call(reset, 400, {"token": "invalid", "password": recovery_password})
+assert invalid_recovery["error_code"] == "invalid_recovery"
+assert call(verify, 400, {"token": recovery_tokens[0], "password": recovery_password})["error_code"] == "invalid_verification"
+assert recovery_call(reset, 400, {"token": secret, "password": recovery_password}) == invalid_recovery
+expired_digest = hashlib.sha256(base64.urlsafe_b64decode(recovery_tokens[0] + "=")).hexdigest()
+sql("UPDATE auth.password_recovery_challenges SET created_at=now()-interval '2 seconds',expires_at=now()-interval '1 second' WHERE token_hash=decode('" + expired_digest + "','hex')")
+assert recovery_call(reset, 400, {"token": recovery_tokens[0], "password": recovery_password}) == invalid_recovery
+sql("REVOKE UPDATE (password_hash) ON auth.credentials FROM auth_app")
+assert recovery_call(reset, 503, {"token": recovery_tokens[1], "password": recovery_password})["error_code"] == "dependency_unavailable"
+assert sql("SELECT credential_version=2 AND email_verified_at IS NOT NULL FROM auth.credentials WHERE user_id='" + user_id + "'") == "t"
+assert sql("SELECT consumed_at IS NULL FROM auth.password_recovery_challenges WHERE token_hash=decode('" + hashlib.sha256(base64.urlsafe_b64decode(recovery_tokens[1] + "=")).hexdigest() + "','hex')") == "t"
+sql("GRANT UPDATE (password_hash) ON auth.credentials TO auth_app")
+with ThreadPoolExecutor(2) as workers:
+    resets = list(workers.map(
+        lambda _: recovery_call(reset, (200, 400), {"token": recovery_tokens[1], "password": recovery_password}),
+        range(2),
+    ))
+assert sum(result["success"] for result in resets) == 1
+assert invalid_recovery in resets
+assert sql("SELECT credential_version=3 AND email_verified_at IS NOT NULL FROM auth.credentials WHERE user_id='" + user_id + "'") == "t"
+assert sql("SELECT count(*)=4 AND bool_and(consumed_at IS NOT NULL) FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "'") == "t"
+assert recovery_call(reset, 400, {"token": recovery_tokens[2], "password": recovery_password}) == invalid_recovery
+call(me, 401, bearer=auth)
+assert call(login, 401, account) == wrong
+auth = "Bearer " + call(login, 200, dict(account, password=recovery_password))["data"]["access_token"]
+assert call(me, 200, bearer=auth)["data"]["email"] == email.lower()
+claims = json.loads(base64.urlsafe_b64decode(auth.split()[1].split(".")[1] + "=="))
+assert type(claims["credential_version"]) is int and claims["credential_version"] == 3
+age_recovery_challenges()
+previous_recovery_tokens = set(recovery_tokens)
+recovery_call(forgot, 202, address)
+recovery_tokens = recovery_messages(email)
+assert len(recovery_tokens) == 4, (
+    len(recovery_tokens),
+    sql("SELECT count(*) FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "'"),
+    sql("SELECT count(*) FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "' AND created_at>now()-interval '1 hour'"),
+    sql("SELECT count(*) FROM auth.password_recovery_challenges WHERE user_id='" + user_id + "' AND created_at>now()-interval '60 seconds'"),
+)
+new_recovery_tokens = set(recovery_tokens) - previous_recovery_tokens
+assert len(new_recovery_tokens) == 1
+overflow_token, = new_recovery_tokens
+overflow_digest = hashlib.sha256(base64.urlsafe_b64decode(overflow_token + "=")).hexdigest()
+overflow_hash = sql("SELECT password_hash FROM auth.credentials WHERE user_id='" + user_id + "'")
+sql("UPDATE auth.password_recovery_ip_buckets SET tokens=5,last_refill_at=clock_timestamp() WHERE endpoint='reset'")
+sql("UPDATE auth.credentials SET credential_version=9223372036854775807 WHERE user_id='" + user_id + "'")
+overflow = recovery_call(reset, 500, {"token": overflow_token, "password": recovery_password})
+assert overflow["error_code"] == "internal_error"
+assert sql("SELECT credential_version=9223372036854775807 AND password_hash='" + overflow_hash + "' FROM auth.credentials WHERE user_id='" + user_id + "'") == "t"
+assert sql("SELECT consumed_at IS NULL FROM auth.password_recovery_challenges WHERE token_hash=decode('" + overflow_digest + "','hex')") == "t"
+sql("UPDATE auth.credentials SET credential_version=3 WHERE user_id='" + user_id + "'")
+age_recovery_challenges()
+recovery_call(forgot, 202, address)
+assert len(recovery_messages(email)) == 4
+
 # A valid password and previously issued bearer are insufficient without verification.
 sql("UPDATE auth.credentials SET email_verified_at=NULL WHERE email_normalized='synthetic@example.test'")
 assert call(login, 401, account) == wrong
@@ -256,7 +411,38 @@ call(verify, 503, pending)
 assert counts() == old_counts
 sql("GRANT INSERT (user_id,email_normalized,password_hash,email_verified_at) ON auth.credentials TO auth_app")
 call(verify, 201, pending)
-check_logs(*messages(retry), *messages(rollback), *sent, token, auth.split()[1])
+sql("UPDATE auth.password_recovery_challenges SET created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour',consumed_at=now()-interval '30 minutes' WHERE token_hash=decode('" + expired_digest + "','hex')")
+sql("UPDATE auth.password_recovery_ip_buckets SET last_seen_at=now()-interval '10 minutes'")
+expired_message = mailbox / "maintenance-expired.txt"
+expired_message.write_text("To: synthetic@example.test\nPurpose: Password recovery\nhttp://127.0.0.1:18080/reset-password#maintenance-sentinel\n")
+expired_message.chmod(0o600)
+os.utime(expired_message, (time.time() - 7200, time.time() - 7200))
+maintenance = subprocess.check_output([
+    "docker", "compose", "run", "--rm", "--no-deps", "--entrypoint", "/healthos-api", "api", "auth-maintenance",
+], text=True)
+assert "Auth maintenance completed" in maintenance and "maintenance-sentinel" not in maintenance
+assert sql("SELECT count(*) FROM auth.password_recovery_challenges WHERE token_hash=decode('" + expired_digest + "','hex')") == "0"
+assert sql("SELECT count(*) FROM auth.password_recovery_ip_buckets WHERE last_seen_at<now()-interval '5 minutes'") == "0"
+assert not expired_message.exists()
+sql("UPDATE auth.password_recovery_ip_buckets SET tokens=30,last_refill_at=clock_timestamp() WHERE endpoint='forgot'")
+call(forgot, 202, {"email": "ip-0@example.test"})
+sql("UPDATE auth.password_recovery_ip_buckets SET tokens=29,last_refill_at=clock_timestamp()+interval '1 hour' WHERE endpoint='forgot'")
+for i in range(1, 30):
+    call(forgot, 202, {"email": f"ip-{i}@example.test"})
+assert call(forgot, 429, {"email": "ip-blocked@example.test"})["error_code"] == "rate_limited"
+sql("UPDATE auth.password_recovery_ip_buckets SET tokens=5,last_refill_at=clock_timestamp() WHERE endpoint='reset'")
+assert call(reset, 400, {"token": "invalid", "password": recovery_password})["error_code"] == "invalid_recovery"
+sql("UPDATE auth.password_recovery_ip_buckets SET tokens=4,last_refill_at=clock_timestamp()+interval '1 hour' WHERE endpoint='reset'")
+for _ in range(4):
+    assert call(reset, 400, {"token": "invalid", "password": recovery_password})["error_code"] == "invalid_recovery"
+assert call(reset, 429, {"token": "invalid", "password": recovery_password})["error_code"] == "rate_limited"
+sql("UPDATE auth.password_recovery_ip_buckets SET last_refill_at=clock_timestamp()+interval '1 hour' WHERE endpoint='reset'")
+subprocess.run(["docker", "compose", "-f", "compose.yaml", "-f", "rotation.yaml", "up",
+                "--force-recreate", "-d", "--wait", "api"], check=True, stdout=subprocess.DEVNULL)
+port = int(subprocess.check_output(["docker", "compose", "port", "api", "8080"]).split(b":")[-1])
+assert call(forgot, 429, {"email": "ip-after-restart@example.test"})["error_code"] == "rate_limited"
+assert call(reset, 429, {"token": "invalid", "password": recovery_password})["error_code"] == "rate_limited"
+check_logs(*messages(retry), *messages(rollback), *sent, *recovery_tokens, token, auth.split()[1])
 sql("DELETE FROM auth.credentials WHERE email_normalized='synthetic@example.test'")
 call(me, 401, bearer=auth)
 subprocess.run(["docker", "compose", "stop", "postgres"], check=True, stdout=subprocess.DEVNULL)

@@ -108,6 +108,21 @@ func TestWriteErrorMapsCodeAndDoesNotExposeCause(t *testing.T) {
 	}
 }
 
+func TestInvalidRecoveryUsesStableSafeCode(t *testing.T) {
+	w := httptest.NewRecorder()
+	if err := WriteError(w, httptest.NewRequest(http.MethodPost, "/", nil), apperror.ErrInvalidRecovery); err != nil {
+		t.Fatal(err)
+	}
+	var body ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusBadRequest || body.ErrorCode != "invalid_recovery" ||
+		body.Message != apperror.CodeInvalidRecovery.Message() || body.Success {
+		t.Fatalf("unexpected recovery error envelope: status=%d body=%+v", w.Code, body)
+	}
+}
+
 func TestWriteValidationErrorUsesSafeFieldDetails(t *testing.T) {
 	type request struct {
 		DisplayName string `json:"display_name" validate:"max=4"`

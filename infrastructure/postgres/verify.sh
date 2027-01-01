@@ -65,12 +65,19 @@ assert_denied auth_app healthos_tenant 'SELECT 1'
 assert_denied control_app healthos_control 'SELECT password_hash FROM auth.credentials'
 assert_denied auth_app healthos_control 'SELECT id FROM identity.users'
 assert_denied auth_app healthos_control 'UPDATE identity.users SET status = status'
-assert_denied auth_app healthos_control 'UPDATE auth.credentials SET password_hash = password_hash'
 assert_denied auth_app healthos_control 'BEGIN; DELETE FROM auth.credentials; ROLLBACK'
 assert_denied auth_app healthos_control 'BEGIN; CREATE TABLE auth.probe(id integer); ROLLBACK'
 db_psql auth_app healthos_control auth_app -c 'SELECT user_id,email_normalized,password_hash FROM auth.credentials LIMIT 0'
 db_psql auth_app healthos_control auth_app -c 'SELECT credential_version FROM auth.credentials LIMIT 0'
-assert_denied auth_app healthos_control 'UPDATE auth.credentials SET credential_version=credential_version'
+assert_denied auth_app healthos_control "UPDATE auth.credentials SET email_normalized=email_normalized"
+assert_denied auth_app healthos_control "UPDATE auth.credentials SET email_verified_at=now()"
+db_psql auth_app healthos_control auth_app -c 'BEGIN; UPDATE auth.credentials SET password_hash=password_hash,credential_version=credential_version WHERE false; ROLLBACK'
+db_psql auth_app healthos_control auth_app -c 'SELECT id,user_id,token_hash,created_at,expires_at,consumed_at FROM auth.password_recovery_challenges LIMIT 0'
+assert_denied auth_app healthos_control 'UPDATE auth.password_recovery_challenges SET token_hash=token_hash'
+db_psql auth_app healthos_control auth_app -c 'BEGIN; UPDATE auth.password_recovery_challenges SET consumed_at=consumed_at WHERE false; ROLLBACK'
+db_psql auth_app healthos_control auth_app -c 'BEGIN; UPDATE auth.password_recovery_ip_buckets SET tokens=tokens WHERE false; ROLLBACK'
+assert_denied auth_app healthos_control "UPDATE auth.password_recovery_ip_buckets SET endpoint=endpoint"
+assert_denied auth_app healthos_control "UPDATE auth.password_recovery_ip_buckets SET peer_ip=peer_ip"
 assert_denied auth_app postgres 'SELECT 1'
 assert_denied auth_app healthos_control 'SELECT status FROM identity.users'
 assert_denied auth_app healthos_control 'SELECT * FROM healthos.users'
@@ -91,6 +98,7 @@ BEGIN
 END $$;
 SQL
 assert_denied control_app healthos_control 'SELECT token_hash FROM auth.email_registrations'
+assert_denied control_app healthos_control 'SELECT token_hash FROM auth.password_recovery_challenges'
 assert_denied auth_app healthos_control 'BEGIN; UPDATE auth.email_registrations SET expires_at=now(); ROLLBACK'
 assert_denied auth_app healthos_control 'BEGIN; UPDATE auth.credentials SET email_verified_at=now(); ROLLBACK'
 assert_denied auth_app healthos_control 'BEGIN; INSERT INTO auth.email_registrations(created_at) VALUES(now()); ROLLBACK'

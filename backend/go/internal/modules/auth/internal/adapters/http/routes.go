@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -36,7 +37,10 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(deadline).Post("/api/v1/auth/register", h.register)
 	r.With(deadline).Post("/api/v1/auth/login", h.login)
 	r.With(deadline).Post("/api/v1/auth/verify-email", h.verify)
+	r.With(deadline).Post("/api/v1/auth/forgot-password", h.forgotPassword)
+	r.With(deadline).Post("/api/v1/auth/reset-password", h.resetPassword)
 	r.Get("/verify-email", verificationPage)
+	r.Get("/reset-password", recoveryPage)
 	r.With(deadline, h.authenticate).Get("/api/v1/me", h.me)
 }
 
@@ -51,11 +55,24 @@ type verification struct {
 	Token    string `json:"token" validate:"required"`
 	Password string `json:"password" validate:"required,min=15"`
 }
+type forgotPassword struct {
+	Email string `json:"email" validate:"required,max=254,printascii,email"`
+}
+type resetPassword struct {
+	Token    string `json:"token" validate:"required"`
+	Password string `json:"password" validate:"required,min=15"`
+}
 
 func (h *Handler) read(w http.ResponseWriter, r *http.Request, in any) error {
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil || !h.limits.allow("ip:"+ip, 30) {
-		return apperror.ErrRateLimited
+	_, isRecoveryRequest := in.(*forgotPassword)
+	if !isRecoveryRequest {
+		_, isRecoveryRequest = in.(*resetPassword)
+	}
+	if !isRecoveryRequest {
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !h.limits.allow("ip:"+ip, 30) {
+			return apperror.ErrRateLimited
+		}
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
@@ -82,6 +99,10 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request, in any) error {
 		p = v.Password
 	case *verification:
 		p = v.Password
+	case *forgotPassword:
+		email = &v.Email
+	case *resetPassword:
+		p = v.Password
 	}
 	if email != nil {
 		*email = strings.TrimSpace(*email)
@@ -93,7 +114,7 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request, in any) error {
 		if strings.Count(*email, "@") != 1 || strings.Contains(*email, " ") {
 			return apperror.ErrInvalidRequest
 		}
-		if !h.limits.allow(r.URL.Path+":"+application.Normalize(*email), 10) {
+		if _, isRecoveryRequest := in.(*forgotPassword); !isRecoveryRequest && !h.limits.allow(r.URL.Path+":"+application.Normalize(*email), 10) {
 			return apperror.ErrRateLimited
 		}
 	}
@@ -127,6 +148,61 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = response.WriteSuccess(w, r, http.StatusCreated, "Email verified and account activated.", nil)
+}
+
+func (h *Handler) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	var in forgotPassword
+	err := h.read(w, r, &in)
+	if err != nil {
+		h.audit(r, "auth.forgot_password", err)
+		_ = response.WriteError(w, r, err)
+		return
+	}
+	err = h.recoveryIPAllowed(r, application.RecoveryForgotEndpoint)
+	if err != nil {
+		h.audit(r, "auth.forgot_password", err)
+		_ = response.WriteError(w, r, err)
+		return
+	}
+	_ = h.Service.ForgotPassword(r.Context(), in.Email)
+	h.audit(r, "auth.forgot_password", nil)
+	_ = response.WriteSuccess(w, r, http.StatusAccepted, "If recovery is available, instructions will be sent.", nil)
+}
+
+func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var in resetPassword
+	err := h.read(w, r, &in)
+	if err == nil {
+		err = h.recoveryIPAllowed(r, application.RecoveryResetEndpoint)
+	}
+	if err == nil {
+		err = h.Service.ResetPassword(r.Context(), in.Token, in.Password)
+	}
+	h.audit(r, "auth.reset_password", err)
+	if err != nil {
+		_ = response.WriteError(w, r, err)
+		return
+	}
+	_ = response.WriteSuccess(w, r, http.StatusOK, "Password reset successful. Log in with your new password.", nil)
+}
+
+func (h *Handler) recoveryIPAllowed(r *http.Request, endpoint application.RecoveryEndpoint) error {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return apperror.ErrInvalidRequest
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return apperror.ErrInvalidRequest
+	}
+	allowed, err := h.Service.TakeRecoveryIP(r.Context(), endpoint, ip)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return apperror.ErrRateLimited
+	}
+	return nil
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +278,8 @@ func (h *Handler) audit(r *http.Request, event string, err error) {
 	case errors.Is(err, mailbox.ErrDelivery):
 		outcome = "delivery_failure"
 	case errors.Is(err, apperror.ErrInvalidVerification):
+		outcome = "denied"
+	case errors.Is(err, apperror.ErrInvalidRecovery):
 		outcome = "denied"
 	case errors.Is(err, password.ErrIntegrity):
 		outcome = "credential_integrity"

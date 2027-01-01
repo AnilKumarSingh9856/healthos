@@ -1,7 +1,7 @@
 # Local only: run nonroot application containers as the secret file owner.
 export HEALTHOS_UID := $(shell id -u)
 export HEALTHOS_GID := $(shell id -g)
-.PHONY: lint check dev stop logs status build db-secrets db-up db-init db-verify db-check-existing
+.PHONY: lint check dev stop logs status build db-secrets db-up db-init db-verify db-check-existing auth-maintenance
 lint:
 	cd backend/go && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
 
@@ -33,6 +33,8 @@ db-verify: db-init
 db-check-existing: db-up
 	docker compose run --rm --no-deps db-migrate --verify
 	docker compose run --rm --no-deps db-verify
+auth-maintenance:
+	docker compose run --rm --no-deps --entrypoint /healthos-api api auth-maintenance
 dev: db-init
 	docker compose up -d --build --wait api
 stop:

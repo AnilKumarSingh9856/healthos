@@ -45,6 +45,30 @@ func Run(args []string) int {
 		_, _ = os.Stderr.WriteString("logger configuration invalid\n")
 		return 1
 	}
+	if len(args) == 1 && args[0] == "auth-maintenance" {
+		if !cfg.Container || cfg.Environment != "development" {
+			logger.Error("Auth maintenance is available only in the development container")
+			return 1
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		pool, err := database.OpenLocal(ctx, "auth", true)
+		if err != nil {
+			logger.Error("Auth maintenance database configuration failed")
+			return 1
+		}
+		defer pool.Close()
+		result, err := auth.Maintain(ctx, pool, cfg.Verification.Lifetime, cfg.Recovery.Lifetime)
+		if err != nil {
+			logger.Error("Auth maintenance failed")
+			return 1
+		}
+		logger.Info("Auth maintenance completed",
+			"recovery_challenges_removed", result.Challenges,
+			"ip_buckets_removed", result.IPBuckets,
+			"mailbox_messages_removed", result.MailboxMessages)
+		return 0
+	}
 	if len(args) != 0 {
 		logger.Error("unsupported API command")
 		return 1
@@ -86,7 +110,7 @@ func Run(args []string) int {
 				logger.Error("signing configuration failed")
 				return 1
 			}
-			routes, err = auth.New(auth.Policy(cfg.Verification), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
+			routes, err = auth.New(auth.Policy(cfg.Verification), auth.RecoveryPolicy(cfg.Recovery), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
 			if err != nil {
 				logger.Error("auth initialization failed")
 				return 1

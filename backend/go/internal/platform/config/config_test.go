@@ -12,6 +12,7 @@ func clearConfigEnvironment(t *testing.T) {
 	for _, key := range []string{
 		"HEALTHOS_LOAD_DOTENV", "HEALTHOS_CONTAINER", "HEALTHOS_ENVIRONMENT",
 		"HEALTHOS_HTTP_ADDRESS", "HEALTHOS_LOG_LEVEL",
+		"HEALTHOS_RECOVERY_TTL", "HEALTHOS_RECOVERY_COOLDOWN", "HEALTHOS_RECOVERY_PER_HOUR",
 	} {
 		value, ok := os.LookupEnv(key)
 		if err := os.Unsetenv(key); err != nil {
@@ -148,11 +149,43 @@ func TestVerificationPolicy(t *testing.T) {
 	if err != nil || cfg.Verification.Lifetime != 20*time.Minute || cfg.Verification.Cooldown != 90*time.Second || cfg.Verification.PerHour != 3 {
 		t.Fatal("verification policy")
 	}
+
 	for _, key := range []string{"HEALTHOS_VERIFICATION_TTL", "HEALTHOS_VERIFICATION_COOLDOWN", "HEALTHOS_VERIFICATION_PER_HOUR"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "0")
 			if _, err := Load(); err == nil {
 				t.Fatal("accepted zero")
+			}
+		})
+	}
+}
+
+func TestRecoveryPolicyIsIndependentAndValidated(t *testing.T) {
+	clearConfigEnvironment(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Recovery.Lifetime != 30*time.Minute || cfg.Recovery.Cooldown != time.Minute || cfg.Recovery.PerHour != 5 {
+		t.Fatalf("unexpected recovery defaults: %+v", cfg.Recovery)
+	}
+
+	t.Setenv("HEALTHOS_VERIFICATION_TTL", "10m")
+	t.Setenv("HEALTHOS_RECOVERY_TTL", "45m")
+	t.Setenv("HEALTHOS_RECOVERY_COOLDOWN", "2m")
+	t.Setenv("HEALTHOS_RECOVERY_PER_HOUR", "4")
+	cfg, err = Load()
+	if err != nil || cfg.Verification.Lifetime != 10*time.Minute ||
+		cfg.Recovery.Lifetime != 45*time.Minute || cfg.Recovery.Cooldown != 2*time.Minute || cfg.Recovery.PerHour != 4 {
+		t.Fatalf("policies were coupled or invalid: %+v %v", cfg, err)
+	}
+
+	for _, key := range []string{"HEALTHOS_RECOVERY_TTL", "HEALTHOS_RECOVERY_COOLDOWN", "HEALTHOS_RECOVERY_PER_HOUR"} {
+		t.Run(key, func(t *testing.T) {
+			clearConfigEnvironment(t)
+			t.Setenv(key, "0")
+			if _, err := Load(); err == nil {
+				t.Fatal("accepted invalid recovery policy")
 			}
 		})
 	}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -42,10 +44,12 @@ func TestDuplicateAuthorization(t *testing.T) {
 }
 
 type authenticationStore struct {
-	email   string
-	version int64
-	err     error
-	reads   int
+	email       string
+	version     int64
+	err         error
+	reads       int
+	verifiedErr error
+	ipErr       error
 }
 
 func (*authenticationStore) Reserve(context.Context, application.Challenge, application.Policy) (bool, error) {
@@ -59,6 +63,24 @@ func (*authenticationStore) Activate(context.Context, string, [32]byte, string) 
 }
 func (*authenticationStore) Credential(context.Context, string) (application.Credential, error) {
 	panic("unexpected Credential")
+}
+func (s *authenticationStore) VerifiedCredential(context.Context, string) (uuid.UUID, error) {
+	return uuid.New(), s.verifiedErr
+}
+func (*authenticationStore) ReserveRecovery(context.Context, application.RecoveryChallenge, application.RecoveryPolicy) (bool, error) {
+	panic("unexpected ReserveRecovery")
+}
+func (*authenticationStore) PendingRecovery(context.Context, [32]byte) (uuid.UUID, error) {
+	panic("unexpected PendingRecovery")
+}
+func (*authenticationStore) ResetRecovery(context.Context, uuid.UUID, [32]byte, string) error {
+	panic("unexpected ResetRecovery")
+}
+func (s *authenticationStore) TakeRecoveryIP(context.Context, application.RecoveryEndpoint, netip.Addr) (bool, error) {
+	return true, s.ipErr
+}
+func (*authenticationStore) CleanupRecovery(context.Context) (int64, int64, error) {
+	panic("unexpected CleanupRecovery")
 }
 func (s *authenticationStore) AccountCredential(context.Context, uuid.UUID) (string, int64, error) {
 	s.reads++
@@ -159,6 +181,37 @@ func TestProtectedRequestFailsClosedAndMeReusesValidationResults(t *testing.T) {
 			t.Fatalf("invalid /me response: %v %s", err, w.Body.String())
 		}
 	})
+}
+
+func TestForgotPasswordMasksServiceFailuresButNotAdmissionFailures(t *testing.T) {
+	newHandler := func(store *authenticationStore) *Handler {
+		return &Handler{
+			Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Validate: validation.New(),
+			Service:  application.Service{Store: store},
+		}
+	}
+	request := func(h *Handler) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/forgot-password",
+			strings.NewReader(`{"email":"person@example.test"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.forgotPassword(w, req)
+		return w
+	}
+
+	unknown := request(newHandler(&authenticationStore{verifiedErr: apperror.ErrUnauthenticated}))
+	dependencyFailure := request(newHandler(&authenticationStore{verifiedErr: apperror.ErrDependencyUnavailable}))
+	if unknown.Code != http.StatusAccepted || dependencyFailure.Code != unknown.Code ||
+		dependencyFailure.Body.String() != unknown.Body.String() {
+		t.Fatalf("forgot responses differ: unknown=%d %s dependency=%d %s",
+			unknown.Code, unknown.Body.String(), dependencyFailure.Code, dependencyFailure.Body.String())
+	}
+
+	admissionFailure := request(newHandler(&authenticationStore{ipErr: apperror.ErrDependencyUnavailable}))
+	if admissionFailure.Code != http.StatusServiceUnavailable {
+		t.Fatalf("IP admission failure status=%d", admissionFailure.Code)
+	}
 }
 
 func TestIPLimit(t *testing.T) {

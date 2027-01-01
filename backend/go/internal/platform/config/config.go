@@ -14,8 +14,13 @@ type Verification struct {
 	Lifetime, Cooldown time.Duration
 	PerHour            int
 }
+type Recovery struct {
+	Lifetime, Cooldown time.Duration
+	PerHour            int
+}
 type Config struct {
 	Verification Verification
+	Recovery     Recovery
 	JWT          JWT
 	Environment  string `validate:"required,oneof=development test production"`
 	Container    bool
@@ -72,6 +77,14 @@ func load(dotenvPath string) (Config, error) {
 		return Config{}, errors.New("invalid verification policy")
 	}
 	cfg.Verification = Verification{Lifetime: lifetime, Cooldown: cooldown, PerHour: perHour}
+	recoveryLifetime, e4 := time.ParseDuration(get("HEALTHOS_RECOVERY_TTL", "30m"))
+	recoveryCooldown, e5 := time.ParseDuration(get("HEALTHOS_RECOVERY_COOLDOWN", "60s"))
+	recoveryPerHour, e6 := strconv.Atoi(get("HEALTHOS_RECOVERY_PER_HOUR", "5"))
+	if e4 != nil || e5 != nil || e6 != nil || recoveryLifetime < time.Minute || recoveryLifetime > 24*time.Hour ||
+		recoveryCooldown < time.Second || recoveryCooldown > time.Hour || recoveryPerHour < 1 || recoveryPerHour > 100 {
+		return Config{}, errors.New("invalid recovery policy")
+	}
+	cfg.Recovery = Recovery{Lifetime: recoveryLifetime, Cooldown: recoveryCooldown, PerHour: recoveryPerHour}
 	cfg.JWT = JWT{Active: get("HEALTHOS_JWT_KID", "dev1"), Previous: get("HEALTHOS_JWT_PREVIOUS_KID", "")}
 	cfg.Environment = get("HEALTHOS_ENVIRONMENT", "development")
 	cfg.Log.Level = get("HEALTHOS_LOG_LEVEL", "info")

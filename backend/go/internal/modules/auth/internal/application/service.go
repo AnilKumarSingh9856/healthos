@@ -2,7 +2,9 @@ package application
 
 import (
 	"context"
+	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/google/uuid"
@@ -14,12 +16,36 @@ type Store interface {
 	Activate(context.Context, string, [32]byte, string) error
 	Credential(context.Context, string) (Credential, error)
 	AccountCredential(context.Context, uuid.UUID) (string, int64, error)
+	VerifiedCredential(context.Context, string) (uuid.UUID, error)
+	ReserveRecovery(context.Context, RecoveryChallenge, RecoveryPolicy) (bool, error)
+	PendingRecovery(context.Context, [32]byte) (uuid.UUID, error)
+	ResetRecovery(context.Context, uuid.UUID, [32]byte, string) error
+	TakeRecoveryIP(context.Context, RecoveryEndpoint, netip.Addr) (bool, error)
+	CleanupRecovery(context.Context) (int64, int64, error)
 }
+
+type RecoveryPolicy struct {
+	Lifetime, Cooldown time.Duration
+	PerHour            int
+}
+
+type RecoveryEndpoint string
+
+const (
+	RecoveryForgotEndpoint RecoveryEndpoint = "forgot"
+	RecoveryResetEndpoint  RecoveryEndpoint = "reset"
+)
 
 type Credential struct {
 	UserID            uuid.UUID
 	PasswordHash      string
 	CredentialVersion int64
+}
+
+type RecoveryChallenge struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+	Digest [32]byte
 }
 
 type Account struct {
@@ -43,12 +69,14 @@ type Issuer interface {
 }
 
 type Service struct {
-	Store     Store
-	Delivery  Delivery
-	Policy    Policy
-	Passwords Passwords
-	Accounts  Accounts
-	Tokens    Issuer
+	Store            Store
+	Delivery         Delivery
+	Policy           Policy
+	RecoveryDelivery RecoveryDelivery
+	RecoveryPolicy   RecoveryPolicy
+	Passwords        Passwords
+	Accounts         Accounts
+	Tokens           Issuer
 }
 
 func Normalize(email string) string { return strings.ToLower(strings.TrimSpace(email)) }

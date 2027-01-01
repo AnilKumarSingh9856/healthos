@@ -30,6 +30,7 @@ SQL
     cp "$root/infrastructure/postgres/migrate.sh" infrastructure/postgres/
     mv "$auth/0014_email_registration.up.sql" .
     mv "$auth/0015_credential_version.up.sql" .
+    mv "$auth/0016_password_recovery.up.sql" .
     make db-init
     docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO auth.credentials(user_id,email_normalized,password_hash)
@@ -45,6 +46,8 @@ VALUES ('10000000-0000-4000-8000-000000000002','verified-legacy@example.test',
         '$argon2id$v=19$legacy',now());
 SQL
     mv 0015_credential_version.up.sql "$auth/"
+    make db-init
+    mv 0016_password_recovery.up.sql "$auth/"
     make db-init
     ;;
   fresh) ;;

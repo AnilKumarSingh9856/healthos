@@ -27,7 +27,15 @@ The API accepts email only and returns a generic 202. When eligible, the local a
 
 Keep this directory private and discard test messages after use. It contains live bearer secrets until verification or expiry. Never paste them into reports or shell commands. The default link targets the standard Compose loopback port 18080. Repeating registration requests another link subject to cooldown and quota. Existing links remain valid until expiry or successful activation.
 
-Existing synthetic credentials have no verification timestamp and are disabled for login and current-account access. Their addresses remain reserved. For development use a new synthetic address. Migration 0015 assigns existing credentials credential version 1 without changing their hashes, verification timestamps or account status. JWTs carry that version, and every protected request checks it against Auth PostgreSQL state as well as the current Identity eligibility. Tokens without the claim or with an old version require re-login. No recovery or reactivation route is provided.
+Existing synthetic credentials have no verification timestamp and are disabled for login and current-account access. Their addresses remain reserved. For development use a new synthetic address. Migration 0015 assigns existing credentials credential version 1 without changing their hashes, verification timestamps or account status. JWTs carry that version, and every protected request checks it against Auth PostgreSQL state as well as current Identity eligibility. Tokens without the claim or with an old version require re-login.
+
+## Local password recovery
+
+Forgot/reset password is available only in the isolated development API. Submit a synthetic address to `POST /api/v1/auth/forgot-password`; valid requests receive a generic response. Eligible verified, active accounts receive a distinct message in `.secrets/mailbox/`. The recovery link uses a browser fragment; opening `/reset-password` does not change credentials. Choose a new synthetic password and submit the form. Log in separately afterward. Reset increments the Auth credential version, invalidates outstanding recovery links, and does not change verification or Identity lifecycle state.
+
+Recovery tokens are random, single-use, stored only as SHA-256 digests, and expire after 30 minutes. Per-account reservations are limited to one per 60 seconds and five per rolling hour. Durable PostgreSQL peer-IP buckets also limit forgot/reset requests. Only `RemoteAddr` is used; forwarding headers are not trusted. Do not put public proxies in front of this local endpoint or use real addresses, passwords, or patient data. This development control set is not a production abuse-prevention or healthcare security design.
+
+The private mailbox directory is created owner-only by `scripts/dev-secrets.sh`; message files are owner-readable/writable. Messages contain live secrets and remain until verification/recovery expiry plus a cleanup run. Run `make auth-maintenance` periodically to remove expired Auth challenges, stale IP buckets, and expired mailbox messages; each run is batch-limited. No external email is sent. Never paste message contents or recovery tokens into logs, reports, terminals or tickets.
 
 ## Existing development databases
 
@@ -37,11 +45,11 @@ Back up the database and stop old application processes before upgrading. Contro
 
 Run `make check` and `make lint` with Go 1.27.5. Run `make db-verify` for migration, privilege, user constraint and tenant isolation checks. For live HTTP checks, install `scripts/health-requirements.txt` in a virtual environment and run `make foundation-verify` and `make health-verify` with the development API running.
 
-Run both isolated integration suites with the same Python environment and Docker available. They use random loopback ports and remove their disposable projects on exit. The Python Auth probe injects permission failures and must run only through this wrapper.
+Run both isolated integration suites with the same Python environment and Docker available. They use random loopback ports and remove their disposable projects on exit. The Python Auth probe injects permission failures and must run only through this wrapper. The disposable Auth suite covers recovery only against its synthetic fixture.
 
 ```sh
 bash scripts/auth-verify.sh fresh
 bash scripts/auth-verify.sh populated
 ```
 
-See [backend conventions](docs/architecture/backend-structure.md) and [contributing](CONTRIBUTING.md). Production, security, recovery and release reviews remain open.
+See [ADR 0013](docs/architecture/decisions/0013-auth-password-recovery-and-credential-revocation.md), [backend conventions](docs/architecture/backend-structure.md) and [contributing](CONTRIBUTING.md). Development recovery does not claim production readiness; production, healthcare security, availability, recovery, staging-promotion and release gates remain open.

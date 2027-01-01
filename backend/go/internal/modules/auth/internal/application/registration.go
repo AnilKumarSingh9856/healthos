@@ -28,6 +28,10 @@ type Delivery interface {
 	Send(context.Context, uuid.UUID, string, string) error
 }
 
+type RecoveryDelivery interface {
+	SendRecovery(context.Context, uuid.UUID, string, string) error
+}
+
 // Register only reserves a delivery. Never persist the raw secret in PostgreSQL.
 func (s Service) Register(ctx context.Context, email string) error {
 	id, err := identifier.NewUUID()
