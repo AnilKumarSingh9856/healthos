@@ -49,8 +49,8 @@ func (s Store) withRecoveryUser(ctx context.Context, userID uuid.UUID, fn func(p
 	}
 }
 
-func (s Store) ReserveRecovery(ctx context.Context, c application.RecoveryChallenge, p application.RecoveryPolicy) (bool, error) {
-	var reserved bool
+func (s Store) ReserveRecovery(ctx context.Context, c application.RecoveryChallenge, p application.RecoveryPolicy) (time.Time, error) {
+	var expires time.Time
 	err := s.withRecoveryUser(ctx, c.UserID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `WITH clock AS (SELECT clock_timestamp() AS now)
  INSERT INTO auth.password_recovery_challenges(id,user_id,token_hash,expires_at)
@@ -61,14 +61,13 @@ func (s Store) ReserveRecovery(ctx context.Context, c application.RecoveryChalle
  )
  AND (SELECT count(*) FROM auth.password_recovery_challenges
       WHERE user_id=$2 AND created_at>clock.now-interval '1 hour')<$6
- RETURNING true`, c.ID, c.UserID, c.Digest[:], p.Lifetime.Seconds(), p.Cooldown.Seconds(), p.PerHour).Scan(&reserved)
+ RETURNING expires_at`, c.ID, c.UserID, c.Digest[:], p.Lifetime.Seconds(), p.Cooldown.Seconds(), p.PerHour).Scan(&expires)
 		if errors.Is(err, pgx.ErrNoRows) {
-			reserved = false
 			return nil
 		}
 		return err
 	})
-	return reserved, err
+	return expires, err
 }
 
 func (s Store) PendingRecovery(ctx context.Context, digest [32]byte) (uuid.UUID, error) {
@@ -204,9 +203,11 @@ func (s Store) TakeRecoveryIP(ctx context.Context, endpoint application.Recovery
 func recoveryIPBucket(ctx context.Context, tx pgx.Tx, endpoint application.RecoveryEndpoint, ip netip.Addr) (int, time.Time, time.Time, bool, error) {
 	var tokens int
 	var lastRefill, now time.Time
-	err := tx.QueryRow(ctx, `SELECT tokens,last_refill_at,clock_timestamp()
+	// Sample time after acquiring the row lock, including an unchanged row
+	// held by another transaction. A target-list clock may precede LockRows.
+	err := tx.QueryRow(ctx, `WITH locked AS MATERIALIZED (SELECT tokens,last_refill_at
  FROM auth.password_recovery_ip_buckets
- WHERE endpoint=$1 AND peer_ip=$2::inet FOR UPDATE`, string(endpoint), ip.String()).Scan(&tokens, &lastRefill, &now)
+ WHERE endpoint=$1 AND peer_ip=$2::inet FOR UPDATE) SELECT tokens,last_refill_at,clock_timestamp() FROM locked`, string(endpoint), ip.String()).Scan(&tokens, &lastRefill, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, time.Time{}, time.Time{}, false, nil
 	}

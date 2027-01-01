@@ -52,7 +52,7 @@ func TestClaimsAndRotation(t *testing.T) {
 	}
 	for _, field := range []string{"iss", "aud", "sub", "iat", "exp", "nbf", "missing iat", "missing exp", "wrong key", "HS384", "none"} {
 		t.Run(field, func(t *testing.T) {
-			c := jwt.MapClaims{"iss": issuer, "aud": audience, "sub": id.String(), "iat": now.Unix(), "exp": now.Add(Lifetime).Unix()}
+			c := jwt.MapClaims{"credential_version": 1, "iss": issuer, "aud": audience, "sub": id.String(), "iat": now.Unix(), "exp": now.Add(Lifetime).Unix()}
 			var method jwt.SigningMethod = jwt.SigningMethodHS256
 			var signing any = key
 			switch field {

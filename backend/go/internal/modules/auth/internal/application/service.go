@@ -11,13 +11,13 @@ import (
 )
 
 type Store interface {
-	Reserve(context.Context, Challenge, Policy) (bool, error)
+	Reserve(context.Context, Challenge, Policy) (time.Time, error)
 	Pending(context.Context, [32]byte) (string, error)
 	Activate(context.Context, string, [32]byte, string) error
 	Credential(context.Context, string) (Credential, error)
 	AccountCredential(context.Context, uuid.UUID) (string, int64, error)
 	VerifiedCredential(context.Context, string) (uuid.UUID, error)
-	ReserveRecovery(context.Context, RecoveryChallenge, RecoveryPolicy) (bool, error)
+	ReserveRecovery(context.Context, RecoveryChallenge, RecoveryPolicy) (time.Time, error)
 	PendingRecovery(context.Context, [32]byte) (uuid.UUID, error)
 	ResetRecovery(context.Context, uuid.UUID, [32]byte, string) error
 	TakeRecoveryIP(context.Context, RecoveryEndpoint, netip.Addr) (bool, error)

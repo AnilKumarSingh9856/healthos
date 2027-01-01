@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/shared/apperror"
 	"github.com/google/uuid"
@@ -31,7 +32,7 @@ type testStore struct {
 	resetErr          error
 }
 
-func (*testStore) Reserve(context.Context, Challenge, Policy) (bool, error) {
+func (*testStore) Reserve(context.Context, Challenge, Policy) (time.Time, error) {
 	panic("unexpected registration Reserve")
 }
 func (*testStore) Pending(context.Context, [32]byte) (string, error) {
@@ -53,8 +54,11 @@ func (s *testStore) AccountCredential(context.Context, uuid.UUID) (string, int64
 func (s *testStore) VerifiedCredential(context.Context, string) (uuid.UUID, error) {
 	return s.verifiedUser, s.verifiedErr
 }
-func (s *testStore) ReserveRecovery(context.Context, RecoveryChallenge, RecoveryPolicy) (bool, error) {
-	return s.reserveRecovery, s.reserveErr
+func (s *testStore) ReserveRecovery(context.Context, RecoveryChallenge, RecoveryPolicy) (time.Time, error) {
+	if !s.reserveRecovery {
+		return time.Time{}, s.reserveErr
+	}
+	return time.Now().Add(time.Hour), s.reserveErr
 }
 func (s *testStore) PendingRecovery(context.Context, [32]byte) (uuid.UUID, error) {
 	return s.pendingUser, s.pendingErr
@@ -189,7 +193,7 @@ type testRecoveryDelivery struct {
 	err    error
 }
 
-func (d *testRecoveryDelivery) SendRecovery(_ context.Context, _ uuid.UUID, email, secret string) error {
+func (d *testRecoveryDelivery) SendRecovery(_ context.Context, _ uuid.UUID, email, secret string, _ time.Time) error {
 	d.calls++
 	d.email = email
 	d.secret = secret
@@ -242,6 +246,10 @@ func TestResetPasswordRejectsBadTokenBeforeHashing(t *testing.T) {
 	service := Service{Store: store, Passwords: passwords}
 	if err := service.ResetPassword(context.Background(), strings.Repeat("x", 43), "synthetic password phrase"); !errors.Is(err, apperror.ErrInvalidRecovery) {
 		t.Fatalf("got %v", err)
+	}
+	store.pendingErr = apperror.ErrInvalidRecovery
+	if err := service.ResetPassword(t.Context(), strings.Repeat("A", 43), "synthetic password phrase"); !errors.Is(err, apperror.ErrInvalidRecovery) {
+		t.Fatal("unknown canonical challenge")
 	}
 	if passwords.hashes != 0 {
 		t.Fatal("hashed a password for an invalid token")

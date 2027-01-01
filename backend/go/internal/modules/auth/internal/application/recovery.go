@@ -37,11 +37,11 @@ func (s Service) ForgotPassword(ctx context.Context, email string) error {
 		return apperror.ErrInternal
 	}
 	challenge := RecoveryChallenge{ID: id, UserID: userID, Digest: sha256.Sum256(secret[:])}
-	send, err := s.Store.ReserveRecovery(ctx, challenge, s.RecoveryPolicy)
-	if err != nil || !send {
+	expires, err := s.Store.ReserveRecovery(ctx, challenge, s.RecoveryPolicy)
+	if err != nil || expires.IsZero() {
 		return err
 	}
-	return s.RecoveryDelivery.SendRecovery(ctx, id, email, base64.RawURLEncoding.EncodeToString(secret[:]))
+	return s.RecoveryDelivery.SendRecovery(ctx, id, email, base64.RawURLEncoding.EncodeToString(secret[:]), expires)
 }
 
 func (s Service) ResetPassword(ctx context.Context, encodedToken, newPassword string) error {

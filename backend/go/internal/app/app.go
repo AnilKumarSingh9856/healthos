@@ -58,7 +58,7 @@ func Run(args []string) int {
 			return 1
 		}
 		defer pool.Close()
-		result, err := auth.Maintain(ctx, pool, cfg.Verification.Lifetime, cfg.Recovery.Lifetime)
+		result, err := auth.Maintain(ctx, pool)
 		if err != nil {
 			logger.Error("Auth maintenance failed")
 			return 1
@@ -73,6 +73,8 @@ func Run(args []string) int {
 		logger.Error("unsupported API command")
 		return 1
 	}
+	var failures auth.RecoveryFailures
+	var reports <-chan time.Time
 	var ready httpserver.Readiness
 	var routes httpserver.RouteRegistrar
 	if cfg.Container {
@@ -110,11 +112,15 @@ func Run(args []string) int {
 				logger.Error("signing configuration failed")
 				return 1
 			}
-			routes, err = auth.New(auth.Policy(cfg.Verification), auth.RecoveryPolicy(cfg.Recovery), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
+			routes, err = auth.New(&failures, auth.Policy(cfg.Verification), auth.RecoveryPolicy(cfg.Recovery), logger, pool, identity.Accounts{Pool: control}, validation.New(), cfg.JWT.Active, keys)
 			if err != nil {
 				logger.Error("auth initialization failed")
 				return 1
 			}
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			defer failures.Flush(logger)
+			reports = ticker.C
 			ready = func(ctx context.Context) error { return database.Check(ctx, control, tenant, pool) }
 		}
 	}
@@ -127,20 +133,25 @@ func Run(args []string) int {
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	logger.Info("api starting", "address", cfg.HTTP.Address)
-	select {
-	case err := <-done:
-		if !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("api failed")
-			return 1
+	for {
+		select {
+		case <-reports:
+			failures.Flush(logger)
+			continue
+		case err := <-done:
+			if !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("api failed")
+				return 1
+			}
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := srv.Shutdown(shutdown); err != nil {
+				logger.Error("api shutdown failed")
+				return 1
+			}
+			logger.Info("api stopped")
 		}
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdown); err != nil {
-			logger.Error("api shutdown failed")
-			return 1
-		}
-		logger.Info("api stopped")
+		return 0
 	}
-	return 0
 }

@@ -50,9 +50,12 @@ type authenticationStore struct {
 	reads       int
 	verifiedErr error
 	ipErr       error
+	peer        netip.Addr
+	reserved    time.Time
+	reserveErr  error
 }
 
-func (*authenticationStore) Reserve(context.Context, application.Challenge, application.Policy) (bool, error) {
+func (*authenticationStore) Reserve(context.Context, application.Challenge, application.Policy) (time.Time, error) {
 	panic("unexpected Reserve")
 }
 func (*authenticationStore) Pending(context.Context, [32]byte) (string, error) {
@@ -67,8 +70,8 @@ func (*authenticationStore) Credential(context.Context, string) (application.Cre
 func (s *authenticationStore) VerifiedCredential(context.Context, string) (uuid.UUID, error) {
 	return uuid.New(), s.verifiedErr
 }
-func (*authenticationStore) ReserveRecovery(context.Context, application.RecoveryChallenge, application.RecoveryPolicy) (bool, error) {
-	panic("unexpected ReserveRecovery")
+func (s *authenticationStore) ReserveRecovery(context.Context, application.RecoveryChallenge, application.RecoveryPolicy) (time.Time, error) {
+	return s.reserved, s.reserveErr
 }
 func (*authenticationStore) PendingRecovery(context.Context, [32]byte) (uuid.UUID, error) {
 	panic("unexpected PendingRecovery")
@@ -76,7 +79,8 @@ func (*authenticationStore) PendingRecovery(context.Context, [32]byte) (uuid.UUI
 func (*authenticationStore) ResetRecovery(context.Context, uuid.UUID, [32]byte, string) error {
 	panic("unexpected ResetRecovery")
 }
-func (s *authenticationStore) TakeRecoveryIP(context.Context, application.RecoveryEndpoint, netip.Addr) (bool, error) {
+func (s *authenticationStore) TakeRecoveryIP(_ context.Context, _ application.RecoveryEndpoint, ip netip.Addr) (bool, error) {
+	s.peer = ip
 	return true, s.ipErr
 }
 func (*authenticationStore) CleanupRecovery(context.Context) (int64, int64, error) {
@@ -186,6 +190,7 @@ func TestProtectedRequestFailsClosedAndMeReusesValidationResults(t *testing.T) {
 func TestForgotPasswordMasksServiceFailuresButNotAdmissionFailures(t *testing.T) {
 	newHandler := func(store *authenticationStore) *Handler {
 		return &Handler{
+			Failures: &RecoveryFailures{},
 			Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Validate: validation.New(),
 			Service:  application.Service{Store: store},
@@ -291,5 +296,90 @@ func TestCredentialIntegrityAudit(t *testing.T) {
 	h.audit(r, "auth.login", apperror.Wrap(password.ErrIntegrity, apperror.CodeUnauthenticated))
 	if !strings.Contains(log.String(), "credential_integrity") || strings.Contains(log.String(), "private input") {
 		t.Fatal("incorrect audit")
+	}
+}
+
+type failedDelivery struct{}
+
+func (failedDelivery) SendRecovery(context.Context, uuid.UUID, string, string, time.Time) error {
+	return errors.New("private detail")
+}
+
+func TestRecoveryFailureAggregation(t *testing.T) {
+	var logs strings.Builder
+	store := &authenticationStore{}
+	accounts := &authenticationAccounts{}
+	h := Handler{Failures: &RecoveryFailures{}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Validate: validation.New(), Service: application.Service{Store: store, Accounts: accounts, RecoveryDelivery: failedDelivery{}}}
+	var body string
+	request := func() {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(`{"email":"private@example.test"}`))
+		req.RemoteAddr = "[::ffff:192.0.2.1]:123"
+		req.Header.Set("X-Forwarded-For", "192.0.2.2")
+		req.Header.Set("Forwarded", "for=192.0.2.3")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.forgotPassword(w, req)
+		if body == "" {
+			body = w.Body.String()
+		}
+		if w.Code != 202 || w.Body.String() != body || store.peer.String() != "192.0.2.1" {
+			t.Fatal("response or peer changed")
+		}
+	}
+	request() // suppressed
+	store.verifiedErr = apperror.ErrUnauthenticated
+	request()
+	store.verifiedErr = nil
+	accounts.err = apperror.ErrUnauthenticated
+	request()
+	h.Failures.Flush(h.Logger)
+	if strings.Contains(logs.String(), "operational") {
+		t.Fatal("suppression reported")
+	}
+	accounts.err = apperror.ErrDependencyUnavailable
+	request()
+	accounts.err = nil
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded, apperror.ErrInternal, errors.New("private database failure")} {
+		store.verifiedErr = err
+		request()
+	}
+	store.verifiedErr = nil
+	store.reserveErr = apperror.ErrDependencyUnavailable
+	request()
+	store.reserveErr = nil
+	store.reserved = time.Now().Add(time.Hour)
+	request()
+	if strings.Contains(logs.String(), "private") || strings.Count(logs.String(), `"outcome":"accepted"`) != 10 || strings.Contains(logs.String(), "operational") {
+		t.Fatal("unsafe audit")
+	}
+	logs.Reset()
+	h.Failures.Flush(h.Logger)
+	h.Failures.Flush(h.Logger)
+	if strings.Count(logs.String(), "operational_failures") != 1 || !strings.Contains(logs.String(), `"count":7`) || strings.Contains(logs.String(), "request_id") || strings.Contains(logs.String(), "private") {
+		t.Fatal("unsafe aggregate")
+	}
+}
+
+func TestRecoveryInputBoundaries(t *testing.T) {
+	h := Handler{Validate: validation.New()}
+	read := func(body string) error {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		return h.read(httptest.NewRecorder(), req, &resetPassword{})
+	}
+	for _, n := range []int{14, 15, 512, 513} {
+		if err := read(`{"token":"t","password":"` + strings.Repeat("é", n) + `"}`); (err == nil) != (n == 15 || n == 512) {
+			t.Fatal(n)
+		}
+	}
+	body := `{"token":"t","password":"synthetic password"}`
+	body += strings.Repeat(" ", 4096-len(body))
+	if read(body) != nil || !errors.Is(read(body+" "), apperror.ErrPayloadTooLarge) {
+		t.Fatal("payload boundary")
+	}
+	for _, key := range []string{"token", "other"} {
+		if !errors.Is(read(`{"token":"t","password":"synthetic password","`+key+`":"bad"}`), apperror.ErrInvalidRequest) {
+			t.Fatal(key)
+		}
 	}
 }

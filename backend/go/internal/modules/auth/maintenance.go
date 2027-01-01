@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/mailbox"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/postgres"
@@ -15,13 +14,13 @@ type MaintenanceResult struct {
 	MailboxMessages       int
 }
 
-func Maintain(ctx context.Context, pool *pgxpool.Pool, verificationTTL, recoveryTTL time.Duration) (MaintenanceResult, error) {
+func Maintain(ctx context.Context, pool *pgxpool.Pool) (MaintenanceResult, error) {
 	store := postgres.Store{Pool: pool}
 	challenges, buckets, err := store.CleanupRecovery(ctx)
 	if err != nil {
 		return MaintenanceResult{}, err
 	}
-	messages, err := mailbox.Cleanup(ctx, "/mailbox", verificationTTL, recoveryTTL, 32)
+	messages, err := mailbox.Cleanup(ctx, "/mailbox", 32)
 	if err != nil {
 		return MaintenanceResult{}, apperror.Wrap(err, apperror.CodeDependencyUnavailable)
 	}

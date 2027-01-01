@@ -27,6 +27,9 @@ func TestPassword(t *testing.T) {
 	if err != nil || err2 != nil || x == y || strings.Contains(x, p) || h.Verify(t.Context(), p, x) != nil {
 		t.Fatal("hash roundtrip")
 	}
+	if !strings.HasPrefix(x, "$argon2id$v=19$m=65536,t=3,p=1$") {
+		t.Fatal("changed deployed profile")
+	}
 	for _, stored := range []string{"", x, strings.Replace(x, "65536", "99999999", 1), profile + "invalid"} {
 		if !errors.Is(h.Verify(t.Context(), "incorrect", stored), apperror.ErrUnauthenticated) {
 			t.Fatal("accepted invalid password")

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/application"
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/identity"
@@ -25,8 +26,8 @@ func (s Store) withEmail(ctx context.Context, email string, fn func(pgx.Tx) erro
 	return apperror.Wrap(err, apperror.CodeDependencyUnavailable)
 }
 
-func (s Store) Reserve(ctx context.Context, c application.Challenge, p application.Policy) (bool, error) {
-	var send bool
+func (s Store) Reserve(ctx context.Context, c application.Challenge, p application.Policy) (time.Time, error) {
+	var expires time.Time
 	err := s.withEmail(ctx, c.Email, func(tx pgx.Tx) error {
 		// Never clean up live challenges or recent delivery history.
 		_, err := tx.Exec(ctx, `DELETE FROM auth.email_registrations WHERE id IN
@@ -35,18 +36,20 @@ func (s Store) Reserve(ctx context.Context, c application.Challenge, p applicati
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO auth.email_registrations(id,email_normalized,token_hash,expires_at)
+		err = tx.QueryRow(ctx, `INSERT INTO auth.email_registrations(id,email_normalized,token_hash,expires_at)
  SELECT $1::uuid,$2::text,$3::bytea,statement_timestamp()+$4*interval '1 second'
  WHERE NOT EXISTS (SELECT FROM auth.credentials WHERE email_normalized=$2)
  AND NOT EXISTS (SELECT FROM auth.email_registrations WHERE email_normalized=$2
  AND created_at > statement_timestamp()-$5*interval '1 second')
  AND (SELECT count(*) FROM auth.email_registrations WHERE email_normalized=$2
- AND created_at > statement_timestamp()-interval '1 hour') < $6`,
-			c.ID, c.Email, c.Digest[:], p.Lifetime.Seconds(), p.Cooldown.Seconds(), p.PerHour)
-		send = tag.RowsAffected() == 1
+ AND created_at > statement_timestamp()-interval '1 hour') < $6 RETURNING expires_at`,
+			c.ID, c.Email, c.Digest[:], p.Lifetime.Seconds(), p.Cooldown.Seconds(), p.PerHour).Scan(&expires)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return err
 	})
-	return send, err
+	return expires, err
 }
 
 func (s Store) Pending(ctx context.Context, digest [32]byte) (string, error) {

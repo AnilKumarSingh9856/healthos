@@ -2,12 +2,13 @@
 package mailbox
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"io"
+	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,15 +19,15 @@ var ErrDelivery = errors.New("local delivery unavailable")
 
 type Local struct{ Directory string }
 
-func (m Local) Send(ctx context.Context, id uuid.UUID, email, secret string) error {
-	return m.send(ctx, id, email, "", "/verify-email", secret)
+func (m Local) Send(ctx context.Context, id uuid.UUID, email, secret string, expires time.Time) error {
+	return m.send(ctx, id, email, "", "/verify-email", secret, expires)
 }
 
-func (m Local) SendRecovery(ctx context.Context, id uuid.UUID, email, secret string) error {
-	return m.send(ctx, id, email, "Password recovery", "/reset-password", secret)
+func (m Local) SendRecovery(ctx context.Context, id uuid.UUID, email, secret string, expires time.Time) error {
+	return m.send(ctx, id, email, "Password recovery", "/reset-password", secret, expires)
 }
 
-func (m Local) send(ctx context.Context, id uuid.UUID, email, purpose, page, secret string) error {
+func (m Local) send(ctx context.Context, id uuid.UUID, email, purpose, page, secret string, expires time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -48,15 +49,42 @@ func (m Local) send(ctx context.Context, id uuid.UUID, email, purpose, page, sec
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if os.Rename(f.Name(), filepath.Join(m.Directory, id.String()+".txt")) != nil {
+	if os.Rename(f.Name(), filepath.Join(m.Directory, messageName(id, expires))) != nil {
 		return ErrDelivery
 	}
 	return nil
 }
 
-func Cleanup(ctx context.Context, directory string, verificationTTL, recoveryTTL time.Duration, limit int) (int, error) {
-	if limit < 1 || verificationTTL <= 0 || recoveryTTL <= 0 {
+// Keep the message body unchanged. The checksum detects accidental filename
+// corruption, not malicious modification by the private directory owner.
+func messageName(id uuid.UUID, expires time.Time) string {
+	stem := fmt.Sprintf("%s.%d", id, expires.UnixMicro())
+	return fmt.Sprintf("%s.%08x.txt", stem, crc32.ChecksumIEEE([]byte(stem)))
+}
+
+func expired(name string, now time.Time) bool {
+	parts := strings.Split(name, ".")
+	if len(parts) != 4 || parts[3] != "txt" {
+		return false
+	}
+	id, err := uuid.Parse(parts[0])
+	if err != nil || id.Version() != 4 || id.Variant() != uuid.RFC4122 {
+		return false
+	}
+	micros, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || micros <= 0 {
+		return false
+	}
+	expires := time.UnixMicro(micros)
+	return name == messageName(id, expires) && !now.Before(expires)
+}
+
+func Cleanup(ctx context.Context, directory string, limit int) (int, error) {
+	if limit < 1 {
 		return 0, errors.New("invalid mailbox cleanup policy")
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
@@ -68,65 +96,39 @@ func Cleanup(ctx context.Context, directory string, verificationTTL, recoveryTTL
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		pending := strings.HasPrefix(entry.Name(), ".pending-")
-		if removed >= limit || (!pending && !strings.HasSuffix(entry.Name(), ".txt")) || !entry.Type().IsRegular() {
+		name := entry.Name()
+		if !entry.Type().IsRegular() {
 			continue
 		}
-		path := filepath.Join(directory, entry.Name())
-		info, err := entry.Info()
+		if suffix, pending := strings.CutPrefix(name, ".pending-"); pending {
+			// Only CreateTemp's decimal suffix. Unpublished files have no challenge metadata.
+			if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
+				continue
+			}
+			info, err := entry.Info()
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return removed, err
+			}
+			if !info.Mode().IsRegular() || !info.ModTime().Before(now.Add(-time.Hour)) {
+				continue
+			}
+		} else if !expired(name, now) {
+			continue
+		}
+		err := os.Remove(filepath.Join(directory, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return removed, err
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		if pending {
-			ttl := verificationTTL
-			if recoveryTTL > ttl {
-				ttl = recoveryTTL
-			}
-			if info.ModTime().Before(now.Add(-ttl)) {
-				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return removed, err
-				}
-				removed++
-			}
-			continue
-		}
-		f, err := os.Open(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return removed, err
-		}
-		reader := bufio.NewReader(io.LimitReader(f, 512))
-		_, _ = reader.ReadString('\n')
-		purpose, _ := reader.ReadString('\n')
-		closeErr := f.Close()
-		if closeErr != nil {
-			return removed, closeErr
-		}
-		var ttl time.Duration
-		switch {
-		case strings.TrimSpace(purpose) == "Purpose: Email verification",
-			strings.HasPrefix(purpose, "http://127.0.0.1:18080/verify-email#"):
-			ttl = verificationTTL
-		case strings.TrimSpace(purpose) == "Purpose: Password recovery":
-			ttl = recoveryTTL
-		default:
-			continue
-		}
-		if !info.ModTime().Before(now.Add(-ttl)) {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return removed, err
 		}
 		removed++
+		if removed == limit {
+			break
+		}
 	}
 	return removed, nil
 }

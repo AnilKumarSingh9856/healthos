@@ -80,3 +80,11 @@ python3 "$root/scripts/verify-auth.py"
 port=$(docker compose port api 8080)
 docker compose stop postgres
 python3 "$root/scripts/verify-health.py" --port "${port##*:}" --readiness 503
+docker compose up -d --wait postgres
+# No published database port or developer DSN. Execute on the disposable
+# server via its Unix socket, using the restricted roles for adapter calls.
+(cd backend/go && CGO_ENABLED=0 GOOS=linux go test -c -tags authfixture -o "$fixture/auth.test" ./internal/modules/auth/internal/adapters/postgres)
+docker compose cp auth.test postgres:/tmp/auth.test
+docker compose exec -T postgres psql -U postgres -d healthos_control -v ON_ERROR_STOP=1 \
+  -c 'CREATE TABLE public.disposable_auth_fixture (id integer)'
+docker compose exec -T -e HEALTHOS_DISPOSABLE_AUTH=yes postgres /tmp/auth.test -test.v -test.count=3 -test.timeout=3m

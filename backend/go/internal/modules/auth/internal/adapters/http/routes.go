@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AnilKumarSingh9856/healthos/backend/go/internal/modules/auth/internal/adapters/mailbox"
@@ -24,7 +25,18 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
+// RecoveryFailures deliberately combines all post-admission failures.
+// Neither a stage nor a request identifier is safe to report here.
+type RecoveryFailures struct{ count atomic.Uint64 }
+
+func (f *RecoveryFailures) Flush(logger *slog.Logger) {
+	if n := f.count.Swap(0); n != 0 {
+		logger.Error("auth.recovery_operational_failures", "count", n)
+	}
+}
+
 type Handler struct {
+	Failures *RecoveryFailures
 	Logger   *slog.Logger
 	Service  application.Service
 	Signer   *token.Signer
@@ -164,7 +176,9 @@ func (h *Handler) forgotPassword(w http.ResponseWriter, r *http.Request) {
 		_ = response.WriteError(w, r, err)
 		return
 	}
-	_ = h.Service.ForgotPassword(r.Context(), in.Email)
+	if err := h.Service.ForgotPassword(r.Context(), in.Email); err != nil {
+		h.Failures.count.Add(1)
+	}
 	h.audit(r, "auth.forgot_password", nil)
 	_ = response.WriteSuccess(w, r, http.StatusAccepted, "If recovery is available, instructions will be sent.", nil)
 }
@@ -275,6 +289,8 @@ func deadline(next http.Handler) http.Handler {
 func (h *Handler) audit(r *http.Request, event string, err error) {
 	outcome := "success"
 	switch {
+	case event == "auth.forgot_password" && err == nil:
+		outcome = "accepted"
 	case errors.Is(err, mailbox.ErrDelivery):
 		outcome = "delivery_failure"
 	case errors.Is(err, apperror.ErrInvalidVerification):

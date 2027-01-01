@@ -25,11 +25,11 @@ type Challenge struct {
 }
 
 type Delivery interface {
-	Send(context.Context, uuid.UUID, string, string) error
+	Send(context.Context, uuid.UUID, string, string, time.Time) error
 }
 
 type RecoveryDelivery interface {
-	SendRecovery(context.Context, uuid.UUID, string, string) error
+	SendRecovery(context.Context, uuid.UUID, string, string, time.Time) error
 }
 
 // Register only reserves a delivery. Never persist the raw secret in PostgreSQL.
@@ -41,11 +41,11 @@ func (s Service) Register(ctx context.Context, email string) error {
 	var secret [32]byte
 	rand.Read(secret[:])
 	c := Challenge{ID: id, Email: Normalize(email), Digest: sha256.Sum256(secret[:])}
-	send, err := s.Store.Reserve(ctx, c, s.Policy)
-	if err != nil || !send {
+	expires, err := s.Store.Reserve(ctx, c, s.Policy)
+	if err != nil || expires.IsZero() {
 		return err
 	}
-	return s.Delivery.Send(ctx, id, c.Email, base64.RawURLEncoding.EncodeToString(secret[:]))
+	return s.Delivery.Send(ctx, id, c.Email, base64.RawURLEncoding.EncodeToString(secret[:]), expires)
 }
 
 func (s Service) VerifyEmail(ctx context.Context, token, p string) error {
